@@ -1,0 +1,344 @@
+import React, { useState } from 'react';
+import { Building2, Plus, Calculator, Trash2, X } from 'lucide-react';
+import { useAccounting } from '../context/AccountingContext';
+import { formatDateVN, formatVND, generateId, todayISO } from '../utils/format';
+import type { AssetKind, FixedAsset } from '../types/accounting';
+
+export const AssetsModule: React.FC = () => {
+  const { fixedAssets, saveFixedAsset, deleteFixedAsset, postMonthlyDepreciation } = useAccounting();
+  const [filterKind, setFilterKind] = useState<'ALL' | AssetKind>('ALL');
+  const [depMonth, setDepMonth] = useState('2026-02');
+  const [showAdd, setShowAdd] = useState(false);
+
+  const [form, setForm] = useState<Omit<FixedAsset, 'id' | 'postedMonths' | 'status'>>({
+    code: '',
+    name: '',
+    kind: 'TSCD',
+    department: 'Phòng Quản lý',
+    acquisitionDate: todayISO(),
+    originalCost: 50_000_000,
+    usefulLifeMonths: 36,
+    accumulatedOpening: 0,
+    assetAccount: '2112',
+    depreciationAccount: '2141',
+    expenseAccount: '6424',
+  });
+
+  const filtered = fixedAssets.filter((a) => filterKind === 'ALL' || a.kind === filterKind);
+
+  const calcStats = (a: FixedAsset) => {
+    const monthly = a.usefulLifeMonths > 0 ? Math.round(a.originalCost / a.usefulLifeMonths) : 0;
+    const accumulated = Math.min(
+      a.originalCost,
+      a.accumulatedOpening + a.postedMonths.length * monthly
+    );
+    const remaining = Math.max(0, a.originalCost - accumulated);
+    return { monthly, accumulated, remaining };
+  };
+
+  const totalOriginal = filtered.reduce((s, a) => s + a.originalCost, 0);
+  const totalAccumulated = filtered.reduce((s, a) => s + calcStats(a).accumulated, 0);
+  const totalRemaining = totalOriginal - totalAccumulated;
+
+  const handleSaveAsset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.code.trim() || !form.name.trim()) return;
+    await saveFixedAsset({
+      ...form,
+      id: generateId('fa'),
+      postedMonths: [],
+      status: 'ACTIVE',
+    });
+    setShowAdd(false);
+    setForm({
+      ...form,
+      code: '',
+      name: '',
+    });
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="rounded-lg bg-purple-100 p-2 text-purple-700">
+            <Building2 className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-[19px] font-bold text-gray-900">
+              Phân hệ Tài sản cố định (TSCĐ) & Công cụ dụng cụ (CCDC)
+            </h2>
+            <p className="text-[12px] text-gray-500">
+              Ghi tăng, theo dõi giá trị còn lại và tự động tính khấu hao (TK 214) / phân bổ (TK 242) hàng tháng
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2.5 py-1">
+            <span className="text-[12px] font-medium text-gray-600">Kỳ tính:</span>
+            <input
+              type="month"
+              value={depMonth}
+              onChange={(e) => setDepMonth(e.target.value)}
+              className="text-[12.5px] font-semibold focus:outline-none"
+            />
+          </div>
+          <button
+            onClick={() => void postMonthlyDepreciation(depMonth)}
+            className="flex items-center gap-1.5 rounded-md bg-[#2ca01c] px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-[#248a16]"
+          >
+            <Calculator className="h-4 w-4" /> Tính & Hạch toán KH/PB tháng
+          </button>
+          <button
+            onClick={() => setShowAdd(true)}
+            className="flex items-center gap-1.5 rounded-md border border-[#2ca01c] bg-white px-3 py-1.5 text-[13px] font-semibold text-[#2ca01c] hover:bg-emerald-50"
+          >
+            <Plus className="h-4 w-4" /> Ghi tăng mới
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="rounded-lg border border-gray-200 bg-white p-3.5">
+          <div className="text-[11.5px] text-gray-500">Tổng nguyên giá / Giá trị ban đầu</div>
+          <div className="mt-1 text-[18px] font-bold text-gray-900 num">{formatVND(totalOriginal)} ₫</div>
+        </div>
+        <div className="rounded-lg border border-gray-200 bg-white p-3.5">
+          <div className="text-[11.5px] text-gray-500">Hao mòn / Phân bổ lũy kế</div>
+          <div className="mt-1 text-[18px] font-bold text-amber-700 num">{formatVND(totalAccumulated)} ₫</div>
+        </div>
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5">
+          <div className="text-[11.5px] font-semibold text-emerald-800">Giá trị còn lại</div>
+          <div className="mt-1 text-[18px] font-bold text-[#2ca01c] num">{formatVND(totalRemaining)} ₫</div>
+        </div>
+      </div>
+
+      {/* Filter Tabs */}
+      <div className="flex gap-1 border-b border-gray-200">
+        {[
+          { k: 'ALL', label: `Tất cả (${fixedAssets.length})` },
+          { k: 'TSCD', label: `Tài sản cố định (${fixedAssets.filter((a) => a.kind === 'TSCD').length})` },
+          { k: 'CCDC', label: `Công cụ dụng cụ (${fixedAssets.filter((a) => a.kind === 'CCDC').length})` },
+        ].map((t) => (
+          <button
+            key={t.k}
+            onClick={() => setFilterKind(t.k as 'ALL' | AssetKind)}
+            className={`border-b-2 px-4 py-2 text-[13px] font-semibold ${
+              filterKind === t.k
+                ? 'border-[#2ca01c] text-[#2ca01c]'
+                : 'border-transparent text-gray-500 hover:text-gray-800'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Table */}
+      <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-xs">
+        <table className="w-full border-collapse text-left text-[12.5px]">
+          <thead className="bg-[#f3f5f8] text-[11.5px] font-semibold uppercase text-gray-600">
+            <tr className="border-b border-gray-200">
+              <th className="px-3 py-2.5">Mã</th>
+              <th className="px-3 py-2.5">Loại</th>
+              <th className="px-3 py-2.5">Tên tài sản / CCDC</th>
+              <th className="px-3 py-2.5">Bộ phận SD</th>
+              <th className="px-3 py-2.5">Ngày ghi tăng</th>
+              <th className="px-3 py-2.5 text-right">Nguyên giá</th>
+              <th className="px-3 py-2.5 text-center">Số kỳ (Th)</th>
+              <th className="px-3 py-2.5 text-right">Mức KH/tháng</th>
+              <th className="px-3 py-2.5 text-right">Giá trị còn lại</th>
+              <th className="px-3 py-2.5 text-center">Định khoản</th>
+              <th className="px-3 py-2.5">Đã trích</th>
+              <th className="px-3 py-2.5"></th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {filtered.map((a) => {
+              const { monthly, remaining } = calcStats(a);
+              return (
+                <tr key={a.id} className="hover:bg-gray-50">
+                  <td className="px-3 py-2.5 font-mono font-bold text-[#0075c0]">{a.code}</td>
+                  <td className="px-3 py-2.5">
+                    <span
+                      className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                        a.kind === 'TSCD'
+                          ? 'bg-purple-100 text-purple-800'
+                          : 'bg-cyan-100 text-cyan-800'
+                      }`}
+                    >
+                      {a.kind === 'TSCD' ? 'TSCĐ' : 'CCDC'}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2.5 font-medium text-gray-900">{a.name}</td>
+                  <td className="px-3 py-2.5 text-gray-600">{a.department}</td>
+                  <td className="px-3 py-2.5 num">{formatDateVN(a.acquisitionDate)}</td>
+                  <td className="px-3 py-2.5 text-right font-semibold num">{formatVND(a.originalCost)}</td>
+                  <td className="px-3 py-2.5 text-center num">{a.usefulLifeMonths}</td>
+                  <td className="px-3 py-2.5 text-right text-amber-700 num">{formatVND(monthly)}</td>
+                  <td className="px-3 py-2.5 text-right font-bold text-[#2ca01c] num">
+                    {formatVND(remaining)}
+                  </td>
+                  <td className="px-3 py-2.5 text-center font-mono text-[11.5px] text-gray-600">
+                    Nợ {a.expenseAccount} / Có {a.depreciationAccount}
+                  </td>
+                  <td className="px-3 py-2.5 text-[11.5px] text-gray-500">
+                    {a.postedMonths.length > 0 ? a.postedMonths.join(', ') : 'Chưa trích'}
+                  </td>
+                  <td className="px-3 py-2.5 text-right">
+                    <button
+                      onClick={() => {
+                        if (window.confirm(`Xóa ${a.name}?`)) void deleteFixedAsset(a.id);
+                      }}
+                      className="rounded p-1 text-rose-500 hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Add Asset Modal */}
+      {showAdd && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            onSubmit={handleSaveAsset}
+            className="w-full max-w-xl rounded-xl bg-white p-5 shadow-2xl"
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-gray-200 pb-3">
+              <h3 className="text-[15px] font-bold text-gray-900">Ghi tăng TSCĐ / CCDC mới</h3>
+              <button type="button" onClick={() => setShowAdd(false)} className="text-gray-400 hover:text-gray-600">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold">Loại tài sản</label>
+                <select
+                  value={form.kind}
+                  onChange={(e) => {
+                    const k = e.target.value as AssetKind;
+                    setForm({
+                      ...form,
+                      kind: k,
+                      assetAccount: k === 'TSCD' ? '2112' : '242',
+                      depreciationAccount: k === 'TSCD' ? '2141' : '242',
+                      expenseAccount: k === 'TSCD' ? '6424' : '6423',
+                    });
+                  }}
+                  className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-[13px]"
+                >
+                  <option value="TSCD">Tài sản cố định (TSCĐ)</option>
+                  <option value="CCDC">Công cụ dụng cụ (CCDC)</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold">Mã tài sản *</label>
+                <input
+                  required
+                  value={form.code}
+                  onChange={(e) => setForm({ ...form, code: e.target.value })}
+                  placeholder="TSCD-003"
+                  className="w-full rounded border border-gray-300 px-2.5 py-1.5 font-mono text-[13px]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-[12px] font-semibold">Tên tài sản / CCDC *</label>
+                <input
+                  required
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  placeholder="VD: Phần mềm kế toán / Máy in công nghiệp..."
+                  className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-[13px]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold">Bộ phận sử dụng</label>
+                <input
+                  value={form.department}
+                  onChange={(e) => setForm({ ...form, department: e.target.value })}
+                  className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-[13px]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold">Ngày ghi tăng</label>
+                <input
+                  type="date"
+                  value={form.acquisitionDate}
+                  onChange={(e) => setForm({ ...form, acquisitionDate: e.target.value })}
+                  className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-[13px]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold">Nguyên giá / Giá trị (VNĐ)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={form.originalCost}
+                  onChange={(e) => setForm({ ...form, originalCost: Number(e.target.value) })}
+                  className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-right text-[13px] num"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold">Thời gian KH/PB (tháng)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={form.usefulLifeMonths}
+                  onChange={(e) => setForm({ ...form, usefulLifeMonths: Number(e.target.value) })}
+                  className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-right text-[13px] num"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold">TK Chi phí (Nợ)</label>
+                <select
+                  value={form.expenseAccount}
+                  onChange={(e) => setForm({ ...form, expenseAccount: e.target.value })}
+                  className="w-full rounded border border-gray-300 px-2.5 py-1.5 font-mono text-[13px]"
+                >
+                  <option value="6424">6424 - CP Khấu hao TSCĐ quản lý</option>
+                  <option value="6414">6414 - CP Khấu hao TSCĐ bán hàng</option>
+                  <option value="6423">6423 - CP Đồ dùng văn phòng / CCDC</option>
+                  <option value="627">627 - Chi phí sản xuất chung</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold">TK Hao mòn / Phân bổ (Có)</label>
+                <select
+                  value={form.depreciationAccount}
+                  onChange={(e) => setForm({ ...form, depreciationAccount: e.target.value })}
+                  className="w-full rounded border border-gray-300 px-2.5 py-1.5 font-mono text-[13px]"
+                >
+                  <option value="2141">2141 - Hao mòn TSCĐ hữu hình</option>
+                  <option value="2143">2143 - Hao mòn TSCĐ vô hình</option>
+                  <option value="242">242 - Chi phí trả trước (CCDC)</option>
+                </select>
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAdd(false)}
+                className="rounded-md border border-gray-300 px-4 py-1.5 text-[13px]"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                className="rounded-md bg-[#2ca01c] px-4 py-1.5 text-[13px] font-semibold text-white hover:bg-[#248a16]"
+              >
+                Lưu tài sản
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
