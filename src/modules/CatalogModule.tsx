@@ -2,7 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { FolderTree, Plus, Search, Trash2, Info, X, Edit3 } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
 import { TT99_REMOVED_FROM_TT200 } from '../data/tt99Accounts';
-import { formatVND, generateId } from '../utils/format';
+import { getLeafAccountCodes } from '../engine/accountingEngine';
+import { formatVND, generateId, parseSafeNonNegativeNumber } from '../utils/format';
 import type {
   Account,
   AccountCategory,
@@ -36,7 +37,7 @@ export const CatalogModule: React.FC = () => {
   const [showRemovedTT200, setShowRemovedTT200] = useState(false);
 
   // Account Modal
-  const [accModal, setAccModal] = useState<Account | null>(null);
+  const [accModal, setAccModal] = useState<{ account: Account; isCreate: boolean } | null>(null);
   // Partner Modal
   const [partnerModal, setPartnerModal] = useState<Partner | null>(null);
   // Inventory Modal
@@ -52,11 +53,13 @@ export const CatalogModule: React.FC = () => {
     );
   }, [accounts, search]);
 
+  const leafCodes = useMemo(() => getLeafAccountCodes(accounts), [accounts]);
+
   const totalOpenDebit = accounts
-    .filter((a) => a.isDetail)
+    .filter((a) => leafCodes.has(a.code))
     .reduce((s, a) => s + a.openingDebit, 0);
   const totalOpenCredit = accounts
-    .filter((a) => a.isDetail)
+    .filter((a) => leafCodes.has(a.code))
     .reduce((s, a) => s + a.openingCredit, 0);
 
   return (
@@ -123,14 +126,17 @@ export const CatalogModule: React.FC = () => {
               <button
                 onClick={() =>
                   setAccModal({
-                    code: '',
-                    name: '',
-                    category: 'ASSET',
-                    normalSide: 'DEBIT',
-                    isDetail: true,
-                    isCustom: true,
-                    openingDebit: 0,
-                    openingCredit: 0,
+                    isCreate: true,
+                    account: {
+                      code: '',
+                      name: '',
+                      category: 'ASSET',
+                      normalSide: 'DEBIT',
+                      isDetail: true,
+                      isCustom: true,
+                      openingDebit: 0,
+                      openingCredit: 0,
+                    },
                   })
                 }
                 className="flex items-center gap-1.5 rounded-md bg-[#2ca01c] px-3 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#248a16]"
@@ -197,7 +203,7 @@ export const CatalogModule: React.FC = () => {
                     <td className="px-3 py-2 font-mono font-bold text-[#0075c0]">{a.code}</td>
                     <td
                       className="px-3 py-2"
-                      style={{ paddingLeft: `${(a.code.length - 3) * 14 + 12}px` }}
+                      style={{ paddingLeft: `${Math.max(0, a.code.length - 3) * 14 + 12}px` }}
                     >
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span>{a.name}</span>
@@ -236,7 +242,7 @@ export const CatalogModule: React.FC = () => {
                     </td>
                     <td className="px-3 py-2 text-right">
                       <button
-                        onClick={() => setAccModal(a)}
+                        onClick={() => setAccModal({ account: a, isCreate: false })}
                         className="rounded p-1 text-blue-600 hover:bg-blue-50"
                         title="Sửa tên / Số dư đầu kỳ"
                       >
@@ -244,7 +250,11 @@ export const CatalogModule: React.FC = () => {
                       </button>
                       {a.isCustom && (
                         <button
-                          onClick={() => void deleteAccount(a.code)}
+                          onClick={() => {
+                            if (window.confirm(`Xóa tài khoản ${a.code} - ${a.name}?`)) {
+                              void deleteAccount(a.code);
+                            }
+                          }}
                           className="ml-1 rounded p-1 text-rose-500 hover:bg-rose-50"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -329,7 +339,11 @@ export const CatalogModule: React.FC = () => {
                         <Edit3 className="h-3.5 w-3.5" />
                       </button>
                       <button
-                        onClick={() => void deletePartner(p.id)}
+                        onClick={() => {
+                          if (window.confirm(`Xóa đối tượng ${p.code} - ${p.name}?`)) {
+                            void deletePartner(p.id);
+                          }
+                        }}
                         className="ml-1 rounded p-1 text-rose-500 hover:bg-rose-50"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -403,7 +417,11 @@ export const CatalogModule: React.FC = () => {
                         <Edit3 className="h-3.5 w-3.5" />
                       </button>
                       <button
-                        onClick={() => void deleteInventoryItem(it.id)}
+                        onClick={() => {
+                          if (window.confirm(`Xóa vật tư/hàng hóa ${it.code} - ${it.name}?`)) {
+                            void deleteInventoryItem(it.id);
+                          }
+                        }}
                         className="ml-1 rounded p-1 text-rose-500 hover:bg-rose-50"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -471,7 +489,11 @@ export const CatalogModule: React.FC = () => {
                   </div>
                 </div>
                 <button
-                  onClick={() => void deleteBankAccount(b.id)}
+                  onClick={() => {
+                    if (window.confirm(`Xóa tài khoản ngân hàng ${b.accountNumber}?`)) {
+                      void deleteBankAccount(b.id);
+                    }
+                  }}
                   className="rounded p-1.5 text-rose-500 hover:bg-rose-50"
                 >
                   <Trash2 className="h-4 w-4" />
@@ -488,7 +510,9 @@ export const CatalogModule: React.FC = () => {
           <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-2xl">
             <div className="mb-3 flex items-center justify-between border-b pb-2.5">
               <h3 className="text-[15px] font-bold">
-                {accModal.code ? `Cập nhật TK ${accModal.code}` : 'Mở tiết khoản mới (TT99)'}
+                {accModal.isCreate
+                  ? 'Mở tiết khoản mới (TT99)'
+                  : `Cập nhật TK ${accModal.account.code}`}
               </h3>
               <button onClick={() => setAccModal(null)}>
                 <X className="h-5 w-5 text-gray-400" />
@@ -498,28 +522,42 @@ export const CatalogModule: React.FC = () => {
               <div>
                 <label className="mb-1 block text-[12px] font-semibold">Số tài khoản *</label>
                 <input
-                  value={accModal.code}
-                  onChange={(e) => setAccModal({ ...accModal, code: e.target.value.trim() })}
+                  disabled={!accModal.isCreate}
+                  value={accModal.account.code}
+                  onChange={(e) =>
+                    setAccModal({
+                      ...accModal,
+                      account: { ...accModal.account, code: e.target.value.trim() },
+                    })
+                  }
                   placeholder="VD: 11211"
-                  className="w-full rounded border border-gray-300 px-2.5 py-1.5 font-mono text-[13px]"
+                  className="w-full rounded border border-gray-300 px-2.5 py-1.5 font-mono text-[13px] disabled:bg-gray-100"
                 />
               </div>
               <div>
                 <label className="mb-1 block text-[12px] font-semibold">Tên tài khoản *</label>
                 <input
-                  value={accModal.name}
-                  onChange={(e) => setAccModal({ ...accModal, name: e.target.value })}
+                  value={accModal.account.name}
+                  onChange={(e) =>
+                    setAccModal({
+                      ...accModal,
+                      account: { ...accModal.account, name: e.target.value },
+                    })
+                  }
                   placeholder="VD: Tiền gửi không kỳ hạn Vietcombank"
                   className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-[13px]"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-[12px] font-semibold">Nhóm</label>
                   <select
-                    value={accModal.category}
+                    value={accModal.account.category}
                     onChange={(e) =>
-                      setAccModal({ ...accModal, category: e.target.value as AccountCategory })
+                      setAccModal({
+                        ...accModal,
+                        account: { ...accModal.account, category: e.target.value as AccountCategory },
+                      })
                     }
                     className="w-full rounded border border-gray-300 px-2 py-1.5 text-[12.5px]"
                   >
@@ -533,9 +571,12 @@ export const CatalogModule: React.FC = () => {
                 <div>
                   <label className="mb-1 block text-[12px] font-semibold">Tính chất</label>
                   <select
-                    value={accModal.normalSide}
+                    value={accModal.account.normalSide}
                     onChange={(e) =>
-                      setAccModal({ ...accModal, normalSide: e.target.value as AccountSide })
+                      setAccModal({
+                        ...accModal,
+                        account: { ...accModal.account, normalSide: e.target.value as AccountSide },
+                      })
                     }
                     className="w-full rounded border border-gray-300 px-2 py-1.5 text-[12.5px]"
                   >
@@ -545,32 +586,50 @@ export const CatalogModule: React.FC = () => {
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="mb-1 block text-[12px] font-semibold">Dư Nợ đầu kỳ</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={accModal.openingDebit}
-                    onChange={(e) =>
-                      setAccModal({ ...accModal, openingDebit: Number(e.target.value) })
-                    }
-                    className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-right text-[13px] num"
-                  />
+              {!accModal.isCreate && !leafCodes.has(accModal.account.code) ? (
+                <div className="rounded bg-amber-50 p-2.5 text-[12px] text-amber-800">
+                  Đây là tài khoản tổng hợp (có tiết khoản con). Hãy nhập số dư đầu kỳ ở các tài khoản chi tiết bên dưới.
                 </div>
-                <div>
-                  <label className="mb-1 block text-[12px] font-semibold">Dư Có đầu kỳ</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={accModal.openingCredit}
-                    onChange={(e) =>
-                      setAccModal({ ...accModal, openingCredit: Number(e.target.value) })
-                    }
-                    className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-right text-[13px] num"
-                  />
+              ) : (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[12px] font-semibold">Dư Nợ đầu kỳ</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={accModal.account.openingDebit}
+                      onChange={(e) =>
+                        setAccModal({
+                          ...accModal,
+                          account: {
+                            ...accModal.account,
+                            openingDebit: parseSafeNonNegativeNumber(e.target.value, 0),
+                          },
+                        })
+                      }
+                      className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-right text-[13px] num"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[12px] font-semibold">Dư Có đầu kỳ</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={accModal.account.openingCredit}
+                      onChange={(e) =>
+                        setAccModal({
+                          ...accModal,
+                          account: {
+                            ...accModal.account,
+                            openingCredit: parseSafeNonNegativeNumber(e.target.value, 0),
+                          },
+                        })
+                      }
+                      className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-right text-[13px] num"
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
             <div className="mt-4 flex justify-end gap-2">
               <button
@@ -581,9 +640,8 @@ export const CatalogModule: React.FC = () => {
               </button>
               <button
                 onClick={async () => {
-                  if (!accModal.code || !accModal.name) return;
-                  await saveAccount(accModal);
-                  setAccModal(null);
+                  const ok = await saveAccount(accModal.account, accModal.isCreate);
+                  if (ok) setAccModal(null);
                 }}
                 className="rounded bg-[#2ca01c] px-4 py-1.5 text-[13px] font-semibold text-white"
               >
@@ -703,6 +761,36 @@ export const CatalogModule: React.FC = () => {
                       className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-[13px]"
                     />
                   </div>
+                  <div>
+                    <label className="mb-1 block text-[12px] font-semibold">Phải thu đầu kỳ (131)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={partnerModal.openingReceivable ?? 0}
+                      onChange={(e) =>
+                        setPartnerModal({
+                          ...partnerModal,
+                          openingReceivable: parseSafeNonNegativeNumber(e.target.value, 0),
+                        })
+                      }
+                      className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-right text-[13px] num"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[12px] font-semibold">Phải trả đầu kỳ (331)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={partnerModal.openingPayable ?? 0}
+                      onChange={(e) =>
+                        setPartnerModal({
+                          ...partnerModal,
+                          openingPayable: parseSafeNonNegativeNumber(e.target.value, 0),
+                        })
+                      }
+                      className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-right text-[13px] num"
+                    />
+                  </div>
                 </>
               )}
             </div>
@@ -767,16 +855,29 @@ export const CatalogModule: React.FC = () => {
                 <label className="mb-1 block text-[12px] font-semibold">Tính chất</label>
                 <select
                   value={itemModal.category}
-                  onChange={(e) =>
-                    setItemModal({ ...itemModal, category: e.target.value as InventoryCategory })
-                  }
+                  onChange={(e) => {
+                    const cat = e.target.value as InventoryCategory;
+                    const accMap: Record<InventoryCategory, { acc: string; rev: string }> = {
+                      GOODS: { acc: '1561', rev: '5111' },
+                      MATERIAL: { acc: '152', rev: '5111' },
+                      TOOL: { acc: '153', rev: '5111' },
+                      FINISHED: { acc: '155', rev: '5112' },
+                      SERVICE: { acc: '154', rev: '5113' },
+                    };
+                    setItemModal({
+                      ...itemModal,
+                      category: cat,
+                      accountCode: accMap[cat].acc,
+                      revenueAccount: accMap[cat].rev,
+                    });
+                  }}
                   className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-[13px]"
                 >
                   <option value="GOODS">Hàng hóa (1561)</option>
                   <option value="MATERIAL">Nguyên vật liệu (152)</option>
                   <option value="TOOL">Công cụ dụng cụ (153)</option>
                   <option value="FINISHED">Thành phẩm (155)</option>
-                  <option value="SERVICE">Dịch vụ</option>
+                  <option value="SERVICE">Dịch vụ (5113)</option>
                 </select>
               </div>
               <div>

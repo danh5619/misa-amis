@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Package, Plus, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Package, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
 import { computeInventorySummary } from '../engine/accountingEngine';
 import { VoucherTable } from '../components/VoucherTable';
@@ -18,6 +18,12 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
   const { company, inventoryItems, vouchers, deleteVoucher, toggleVoucherStatus } = useAccounting();
   const [tab, setTab] = useState<'summary' | 'vouchers'>('summary');
   const [costingMethod, setCostingMethod] = useState<CostingMethod>(company?.costingMethod ?? 'BQGQ');
+
+  useEffect(() => {
+    if (company?.costingMethod) {
+      setCostingMethod(company.costingMethod);
+    }
+  }, [company?.costingMethod]);
 
   const summary = useMemo(
     () => computeInventorySummary(inventoryItems, vouchers, costingMethod),
@@ -151,6 +157,7 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
                 <th className="px-3 py-2.5 text-right">Nhập (SL)</th>
                 <th className="px-3 py-2.5 text-right">Xuất (SL)</th>
                 <th className="px-3 py-2.5 text-right">Tồn CK (SL)</th>
+                <th className="px-3 py-2.5 text-right">Giá trị xuất ({costingMethod})</th>
                 <th className="px-3 py-2.5 text-right">Đơn giá BQ</th>
                 <th className="px-3 py-2.5 text-right">Giá trị tồn CK</th>
               </tr>
@@ -176,6 +183,14 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
                   >
                     {r.closingQty}
                   </td>
+                  <td className="px-3 py-2.5 text-right text-amber-700 num">
+                    {formatVND(r.outValue)}
+                    {Math.abs(r.outValue - r.glOutValue) > 10 && (
+                      <div className="text-[10px] text-gray-400" title="Giá trị xuất kho đang ghi trên Sổ cái 632/156">
+                        SC: {formatVND(r.glOutValue)}
+                      </div>
+                    )}
+                  </td>
                   <td className="px-3 py-2.5 text-right text-gray-600 num">{formatVND(r.avgUnitCost)}</td>
                   <td className="px-3 py-2.5 text-right font-bold text-[#2ca01c] num">
                     {formatVND(r.closingValue)}
@@ -185,8 +200,8 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
             </tbody>
             <tfoot className="border-t border-gray-200 bg-[#f8f9fb] font-bold">
               <tr>
-                <td colSpan={8} className="px-3 py-2.5 text-right">
-                  Tổng giá trị tồn kho cuối kỳ:
+                <td colSpan={9} className="px-3 py-2.5 text-right">
+                  Tổng giá trị tồn kho cuối kỳ ({costingMethod}):
                 </td>
                 <td className="px-3 py-2.5 text-right text-[#2ca01c] num">
                   {formatVND(totalClosingValue)} ₫

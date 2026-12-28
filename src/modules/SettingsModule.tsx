@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Settings,
   Download,
@@ -9,7 +9,10 @@ import {
   CloudUpload,
 } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
-import type { CostingMethod, FullBackupPayload } from '../types/accounting';
+import { todayISO } from '../utils/format';
+import type { CostingMethod } from '../types/accounting';
+
+const MAX_BACKUP_BYTES = 25 * 1024 * 1024; // 25 MB
 
 export const SettingsModule: React.FC = () => {
   const {
@@ -34,33 +37,63 @@ export const SettingsModule: React.FC = () => {
     costingMethod: (company?.costingMethod ?? 'BQGQ') as CostingMethod,
   }));
 
+  useEffect(() => {
+    if (!company) return;
+    setForm({
+      name: company.name,
+      taxCode: company.taxCode,
+      address: company.address,
+      director: company.director,
+      chiefAccountant: company.chiefAccountant,
+      preparer: company.preparer,
+      fiscalYear: company.fiscalYear,
+      costingMethod: company.costingMethod,
+    });
+  }, [company]);
+
   const handleSaveCompany = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!company) return;
     await updateCompany({
       ...company,
       ...form,
+      fiscalYear: Number.isFinite(form.fiscalYear) && form.fiscalYear >= 2000 ? form.fiscalYear : 2026,
     });
   };
 
   const handleExport = async () => {
-    const data = await exportJSON();
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `misa-amis-tt99-${form.taxCode || 'backup'}-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    notify('Đã tải xuống file sao lưu dữ liệu kế toán (.json).');
+    try {
+      const data = await exportJSON();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `misa-amis-tt99-${form.taxCode || 'backup'}-${todayISO()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      notify('Đã tải xuống file sao lưu dữ liệu kế toán (.json).');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lỗi khi xuất sao lưu JSON.', 'error');
+    }
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
+      if (file.size > MAX_BACKUP_BYTES) {
+        notify('File sao lưu vượt quá giới hạn 25 MB.', 'error');
+        return;
+      }
+      if (
+        !window.confirm(
+          `Khôi phục dữ liệu từ file "${file.name}"? Toàn bộ dữ liệu hiện tại trên trình duyệt sẽ bị thay thế.`
+        )
+      ) {
+        return;
+      }
       const text = await file.text();
-      const parsed = JSON.parse(text) as FullBackupPayload;
+      const parsed: unknown = JSON.parse(text);
       await importJSON(parsed);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'File JSON không hợp lệ.', 'error');
@@ -100,7 +133,7 @@ export const SettingsModule: React.FC = () => {
               className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-[13px]"
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-[12px] font-semibold text-gray-700">Mã số thuế</label>
               <input
@@ -113,6 +146,8 @@ export const SettingsModule: React.FC = () => {
               <label className="mb-1 block text-[12px] font-semibold text-gray-700">Năm tài chính</label>
               <input
                 type="number"
+                min={2000}
+                max={2100}
                 value={form.fiscalYear}
                 onChange={(e) => setForm({ ...form, fiscalYear: Number(e.target.value) })}
                 className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-[13px]"
@@ -127,7 +162,7 @@ export const SettingsModule: React.FC = () => {
               className="w-full rounded-md border border-gray-300 px-3 py-1.5 text-[13px]"
             />
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-[12px] font-semibold text-gray-700">Giám đốc</label>
               <input
@@ -153,7 +188,7 @@ export const SettingsModule: React.FC = () => {
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-[12px] font-semibold text-gray-700">Chế độ kế toán</label>
               <input
@@ -253,16 +288,13 @@ export const SettingsModule: React.FC = () => {
             </div>
             <ol className="mt-2.5 list-decimal space-y-1.5 pl-5 text-[12.5px] text-gray-700">
               <li>
-                Tạo repository mới trên GitHub và đẩy mã nguồn từ thư mục <code>D:\Kế toán MiSA</code> lên bằng <code>git push</code>.
+                Đẩy mã nguồn lên GitHub bằng <code>git push -u origin main</code>.
               </li>
               <li>
-                Truy cập <strong>vercel.com</strong> → <em>Add New Project</em> → chọn repo GitHub vừa đẩy.
+                Trên <strong>vercel.com</strong> → chọn dự án GitHub → Vercel tự động build & cập nhật mỗi lần bạn push code mới.
               </li>
               <li>
-                Vercel tự nhận diện <strong>Vite</strong> (Build: <code>npm run build</code>, Output: <code>dist</code>) và file <code>vercel.json</code> đã cấu hình sẵn.
-              </li>
-              <li>
-                Không cần biến môi trường hay database ngoài — ứng dụng chạy hoàn toàn trên trình duyệt!
+                Dữ liệu thực hành của từng người lưu độc lập trong trình duyệt (IndexedDB), không bị ghi đè khi cập nhật mã nguồn.
               </li>
             </ol>
           </div>

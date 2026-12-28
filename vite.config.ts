@@ -7,11 +7,27 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        manualChunks: {
-          react: ['react', 'react-dom'],
-          charts: ['recharts'],
-          db: ['dexie'],
-          icons: ['lucide-react'],
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/scheduler/')
+          ) {
+            return 'react';
+          }
+          if (
+            normalized.includes('/node_modules/recharts/') ||
+            normalized.includes('/node_modules/d3-')
+          ) {
+            return 'charts';
+          }
+          if (normalized.includes('/node_modules/dexie/')) {
+            return 'db';
+          }
+          if (normalized.includes('/node_modules/lucide-react/')) {
+            return 'icons';
+          }
         },
       },
     },

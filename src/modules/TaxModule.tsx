@@ -1,35 +1,75 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { FileSpreadsheet, Calculator, CheckCircle2 } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
 import { computeTrialBalance } from '../engine/accountingEngine';
 import { formatDateVN, formatVND, generateId, getNextVoucherNo, todayISO } from '../utils/format';
-import type { Voucher } from '../types/accounting';
+import type { JournalLine, Voucher } from '../types/accounting';
 
-export const TaxModule: React.FC = () => {
-  const { accounts, vouchers, saveVoucher, notify } = useAccounting();
+interface TaxModuleProps {
+  onEditVoucher?: (v: Voucher) => void;
+}
+
+export const TaxModule: React.FC<TaxModuleProps> = ({ onEditVoucher }) => {
+  const { company, accounts, vouchers, saveVoucher, notify } = useAccounting();
+  const fiscalYear = company?.fiscalYear ?? 2026;
   const [tab, setTab] = useState<'declaration' | 'in' | 'out'>('declaration');
+  const [fromDate, setFromDate] = useState(`${fiscalYear}-01-01`);
+  const [toDate, setToDate] = useState(`${fiscalYear}-12-31`);
+
+  useEffect(() => {
+    setFromDate(`${fiscalYear}-01-01`);
+    setToDate(`${fiscalYear}-12-31`);
+  }, [fiscalYear]);
 
   const invoicesIn = useMemo(
     () =>
       vouchers
-        .filter((v) => v.status === 'POSTED' && v.invoice?.direction === 'IN')
+        .filter(
+          (v) =>
+            v.status === 'POSTED' &&
+            v.invoice?.direction === 'IN' &&
+            v.postedDate >= fromDate &&
+            v.postedDate <= toDate
+        )
         .map((v) => ({ voucher: v, inv: v.invoice! })),
-    [vouchers]
+    [vouchers, fromDate, toDate]
   );
 
   const invoicesOut = useMemo(
     () =>
       vouchers
-        .filter((v) => v.status === 'POSTED' && v.invoice?.direction === 'OUT')
+        .filter(
+          (v) =>
+            v.status === 'POSTED' &&
+            v.invoice?.direction === 'OUT' &&
+            v.postedDate >= fromDate &&
+            v.postedDate <= toDate
+        )
         .map((v) => ({ voucher: v, inv: v.invoice! })),
-    [vouchers]
+    [vouchers, fromDate, toDate]
   );
 
-  const tb = useMemo(() => computeTrialBalance(accounts, vouchers), [accounts, vouchers]);
+  const tb = useMemo(
+    () => computeTrialBalance(accounts, vouchers, fromDate, toDate),
+    [accounts, vouchers, fromDate, toDate]
+  );
   const byCode = useMemo(() => new Map(tb.rows.map((r) => [r.code, r])), [tb]);
 
-  const inputVatBal = (byCode.get('133')?.closingDebit ?? 0) - (byCode.get('133')?.closingCredit ?? 0);
-  const outputVatBal = (byCode.get('3331')?.closingCredit ?? 0) - (byCode.get('3331')?.closingDebit ?? 0);
+  const bal1331 = Math.max(
+    0,
+    (byCode.get('1331')?.closingDebit ?? 0) - (byCode.get('1331')?.closingCredit ?? 0)
+  );
+  const bal1332 = Math.max(
+    0,
+    (byCode.get('1332')?.closingDebit ?? 0) - (byCode.get('1332')?.closingCredit ?? 0)
+  );
+  const inputVatBal = bal1331 + bal1332;
+
+  // Chỉ khấu trừ với TK 33311 (Thuế GTGT đầu ra), không khấu trừ tự động TK 33312 (Thuế GTGT hàng nhập khẩu)
+  const outputVatBal = Math.max(
+    0,
+    (byCode.get('33311')?.closingCredit ?? 0) - (byCode.get('33311')?.closingDebit ?? 0)
+  );
 
   const goodsInTotal = invoicesIn.reduce((s, r) => s + r.inv.goodsAmount, 0);
   const vatInTotal = invoicesIn.reduce((s, r) => s + r.inv.vatAmount, 0);
@@ -42,9 +82,37 @@ export const TaxModule: React.FC = () => {
 
   const handleAutoDeductVat = async () => {
     if (deductibleAmount <= 0) {
-      notify('Không còn số dư thuế GTGT cần khấu trừ (133 hoặc 33311 đang bằng 0).', 'info');
+      notify('Không còn số dư thuế GTGT cần khấu trừ (1331/1332 hoặc 33311 đang bằng 0).', 'info');
       return;
     }
+
+    const lines: JournalLine[] = [];
+    let remainingToDeduct = deductibleAmount;
+
+    // Ưu tiên khấu trừ TK 1331 trước, sau đó đến TK 1332 (thuế GTGT TSCĐ)
+    if (bal1331 > 0 && remainingToDeduct > 0) {
+      const amt1331 = Math.min(bal1331, remainingToDeduct);
+      lines.push({
+        id: generateId('lth'),
+        description: 'Kết chuyển khấu trừ thuế GTGT đầu vào HHDV (1331)',
+        debitAccount: '33311',
+        creditAccount: '1331',
+        amount: amt1331,
+      });
+      remainingToDeduct -= amt1331;
+    }
+    if (bal1332 > 0 && remainingToDeduct > 0) {
+      const amt1332 = Math.min(bal1332, remainingToDeduct);
+      lines.push({
+        id: generateId('lth'),
+        description: 'Kết chuyển khấu trừ thuế GTGT đầu vào TSCĐ (1332)',
+        debitAccount: '33311',
+        creditAccount: '1332',
+        amount: amt1332,
+      });
+    }
+
+    const postDate = toDate <= todayISO() ? toDate : todayISO();
     const v: Voucher = {
       id: generateId('vth'),
       voucherNo: getNextVoucherNo(
@@ -52,20 +120,12 @@ export const TaxModule: React.FC = () => {
         vouchers.map((x) => x.voucherNo)
       ),
       voucherType: 'TAX',
-      date: todayISO(),
-      postedDate: todayISO(),
-      description: 'Khấu trừ thuế GTGT đầu vào cuối kỳ (Nợ 33311 / Có 1331)',
+      date: postDate,
+      postedDate: postDate,
+      description: `Khấu trừ thuế GTGT đầu vào kỳ ${formatDateVN(fromDate)} – ${formatDateVN(toDate)}`,
       status: 'POSTED',
       createdAt: new Date().toISOString(),
-      lines: [
-        {
-          id: generateId('lth'),
-          description: 'Kết chuyển khấu trừ thuế GTGT đầu vào với thuế GTGT đầu ra',
-          debitAccount: '33311',
-          creditAccount: '1331',
-          amount: deductibleAmount,
-        },
-      ],
+      lines,
     };
     await saveVoucher(v);
   };
@@ -82,28 +142,49 @@ export const TaxModule: React.FC = () => {
               Phân hệ Thuế GTGT — Tờ khai 01/GTGT & Bảng kê hóa đơn
             </h2>
             <p className="text-[12px] text-gray-500">
-              Tự động tổng hợp hóa đơn GTGT mua vào/bán ra và thực hiện bút toán khấu trừ cuối kỳ (Nợ 33311 / Có 1331)
+              Tự động tổng hợp hóa đơn GTGT mua vào/bán ra theo kỳ và khấu trừ riêng TK 1331 & 1332 đối ứng 33311
             </p>
           </div>
         </div>
-        <button
-          onClick={handleAutoDeductVat}
-          disabled={deductibleAmount <= 0}
-          className="flex items-center gap-1.5 rounded-md bg-[#2ca01c] px-3.5 py-1.5 text-[13px] font-semibold text-white hover:bg-[#248a16] disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Calculator className="h-4 w-4" />
-          Khấu trừ thuế GTGT ({formatVND(deductibleAmount)} ₫)
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-2.5 py-1 text-[12px]">
+            <span className="text-gray-500">Kỳ:</span>
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="font-medium focus:outline-none"
+            />
+            <span className="text-gray-400">→</span>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="font-medium focus:outline-none"
+            />
+          </div>
+          <button
+            onClick={() => void handleAutoDeductVat()}
+            disabled={deductibleAmount <= 0}
+            className="flex items-center gap-1.5 rounded-md bg-[#2ca01c] px-3.5 py-1.5 text-[13px] font-semibold text-white hover:bg-[#248a16] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Calculator className="h-4 w-4" />
+            Khấu trừ thuế GTGT ({formatVND(deductibleAmount)} ₫)
+          </button>
+        </div>
       </div>
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-lg border border-gray-200 bg-white p-3.5">
-          <div className="text-[11.5px] font-medium text-gray-500">Dư Nợ TK 133 (Đầu vào được KT)</div>
+          <div className="text-[11.5px] font-medium text-gray-500">Dư Nợ TK 133 (1331 + 1332)</div>
           <div className="mt-1 text-[17px] font-bold text-blue-700 num">{formatVND(inputVatBal)} ₫</div>
+          <div className="mt-0.5 text-[11px] text-gray-400">
+            1331: {formatVND(bal1331)} • 1332: {formatVND(bal1332)}
+          </div>
         </div>
         <div className="rounded-lg border border-gray-200 bg-white p-3.5">
-          <div className="text-[11.5px] font-medium text-gray-500">Dư Có TK 3331 (Đầu ra phải nộp)</div>
+          <div className="text-[11.5px] font-medium text-gray-500">Dư Có TK 33311 (Đầu ra phải nộp)</div>
           <div className="mt-1 text-[17px] font-bold text-orange-600 num">{formatVND(outputVatBal)} ₫</div>
         </div>
         <div className="rounded-lg border border-rose-200 bg-rose-50/60 p-3.5">
@@ -146,7 +227,7 @@ export const TaxModule: React.FC = () => {
               TỜ KHAI THUẾ GIÁ TRỊ GIA TĂNG (Mẫu số 01/GTGT — Phương pháp khấu trừ)
             </h3>
             <p className="text-[11.5px] text-gray-500">
-              Số liệu tự động tổng hợp từ các hóa đơn & sổ cái TK 133 / TK 33311
+              Kỳ kê khai: {formatDateVN(fromDate)} – {formatDateVN(toDate)} • Số liệu đối chiếu từ hóa đơn & sổ cái TK 1331, 1332, 33311
             </p>
           </div>
           <table className="w-full border-collapse text-left text-[12.5px]">
@@ -161,7 +242,7 @@ export const TaxModule: React.FC = () => {
             <tbody className="divide-y divide-gray-100">
               <tr>
                 <td className="px-3.5 py-2 text-center font-mono font-bold">[23]</td>
-                <td className="px-3.5 py-2">Giá trị và thuế GTGT của hàng hóa, dịch vụ mua vào</td>
+                <td className="px-3.5 py-2">Giá trị và thuế GTGT của hàng hóa, dịch vụ mua vào trong kỳ</td>
                 <td className="px-3.5 py-2 text-right num">{formatVND(goodsInTotal)}</td>
                 <td className="px-3.5 py-2 text-right font-semibold text-blue-700 num">
                   {formatVND(vatInTotal)}
@@ -170,7 +251,7 @@ export const TaxModule: React.FC = () => {
               <tr>
                 <td className="px-3.5 py-2 text-center font-mono font-bold">[25]</td>
                 <td className="px-3.5 py-2 font-medium">
-                  Tổng số thuế GTGT được khấu trừ kỳ này (theo số dư TK 133)
+                  Tổng số thuế GTGT được khấu trừ (theo số dư cuối kỳ TK 1331 + 1332)
                 </td>
                 <td className="px-3.5 py-2 text-right text-gray-400">—</td>
                 <td className="px-3.5 py-2 text-right font-bold text-blue-700 num">
@@ -179,7 +260,7 @@ export const TaxModule: React.FC = () => {
               </tr>
               <tr>
                 <td className="px-3.5 py-2 text-center font-mono font-bold">[34]</td>
-                <td className="px-3.5 py-2">Tổng doanh thu và thuế GTGT của HHDV bán ra</td>
+                <td className="px-3.5 py-2">Tổng doanh thu và thuế GTGT của HHDV bán ra trong kỳ</td>
                 <td className="px-3.5 py-2 text-right num">{formatVND(goodsOutTotal)}</td>
                 <td className="px-3.5 py-2 text-right font-semibold text-orange-600 num">
                   {formatVND(vatOutTotal)}
@@ -188,7 +269,7 @@ export const TaxModule: React.FC = () => {
               <tr>
                 <td className="px-3.5 py-2 text-center font-mono font-bold">[35]</td>
                 <td className="px-3.5 py-2 font-medium">
-                  Tổng thuế GTGT đầu ra đang theo dõi trên sổ cái (TK 3331)
+                  Tổng thuế GTGT đầu ra đang theo dõi trên sổ cái (TK 33311)
                 </td>
                 <td className="px-3.5 py-2 text-right text-gray-400">—</td>
                 <td className="px-3.5 py-2 text-right font-bold text-orange-600 num">
@@ -243,8 +324,13 @@ export const TaxModule: React.FC = () => {
             <tbody className="divide-y divide-gray-100">
               {(tab === 'in' ? invoicesIn : invoicesOut).map(({ voucher, inv }) => (
                 <tr key={voucher.id} className="hover:bg-gray-50">
-                  <td className="px-3 py-2 font-mono font-semibold text-[#0075c0]">
-                    {voucher.voucherNo}
+                  <td className="px-3 py-2">
+                    <button
+                      onClick={() => onEditVoucher?.(voucher)}
+                      className="font-mono font-semibold text-[#0075c0] hover:underline"
+                    >
+                      {voucher.voucherNo}
+                    </button>
                   </td>
                   <td className="px-3 py-2 font-mono">{inv.invoiceSeries}</td>
                   <td className="px-3 py-2 font-mono font-semibold">{inv.invoiceNo}</td>

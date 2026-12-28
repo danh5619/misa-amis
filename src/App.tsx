@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
+import { AlertTriangle, RotateCcw } from 'lucide-react';
 import { AccountingProvider, useAccounting } from './context/AccountingContext';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
 import { VoucherModal } from './components/VoucherModal';
 import { DashboardModule } from './modules/DashboardModule';
@@ -17,7 +19,7 @@ import { SettingsModule } from './modules/SettingsModule';
 import type { JournalLine, ModuleKey, Voucher, VoucherType } from './types/accounting';
 
 const AppWorkspace: React.FC = () => {
-  const { loading } = useAccounting();
+  const { loading, initError, reloadAll } = useAccounting();
   const [activeModule, setActiveModule] = useState<ModuleKey>('dashboard');
 
   const [voucherModalState, setVoucherModalState] = useState<{
@@ -52,12 +54,37 @@ const AppWorkspace: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="flex h-screen w-screen flex-col items-center justify-center bg-[#f4f5f8]">
+      <div className="flex h-dvh w-full flex-col items-center justify-center bg-[#f4f5f8]">
         <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#2ca01c] text-xl font-bold text-white shadow-md">
           M
         </div>
         <div className="mt-3 text-[14px] font-semibold text-gray-700">
           Đang khởi tạo dữ liệu MISA AMIS Kế toán (TT99/2025/TT-BTC)...
+        </div>
+      </div>
+    );
+  }
+
+  if (initError) {
+    return (
+      <div className="flex min-h-dvh w-full items-center justify-center bg-[#f4f5f8] p-4">
+        <div className="w-full max-w-md rounded-xl border border-rose-200 bg-white p-6 text-center shadow-lg">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-100 text-rose-600">
+            <AlertTriangle className="h-6 w-6" />
+          </div>
+          <h2 className="mt-3 text-[16px] font-bold text-gray-900">
+            Không thể khởi tạo dữ liệu IndexedDB
+          </h2>
+          <p className="mt-1.5 text-[12.5px] text-gray-600">{initError}</p>
+          <p className="mt-1 text-[11.5px] text-gray-500">
+            Vui lòng kiểm tra trình duyệt không chặn lưu trữ cục bộ (chế độ ẩn danh hạn chế) rồi thử lại.
+          </p>
+          <button
+            onClick={() => void reloadAll()}
+            className="mt-5 inline-flex items-center gap-1.5 rounded-md bg-[#2ca01c] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[#248a16]"
+          >
+            <RotateCcw className="h-4 w-4" /> Thử khởi tạo lại
+          </button>
         </div>
       </div>
     );
@@ -111,7 +138,7 @@ const AppWorkspace: React.FC = () => {
             onEditVoucher={openEditVoucher}
           />
         )}
-        {activeModule === 'tax' && <TaxModule />}
+        {activeModule === 'tax' && <TaxModule onEditVoucher={openEditVoucher} />}
         {activeModule === 'assets' && <AssetsModule />}
         {activeModule === 'payroll' && <PayrollModule />}
         {activeModule === 'general' && (
@@ -120,7 +147,7 @@ const AppWorkspace: React.FC = () => {
             onEditVoucher={openEditVoucher}
           />
         )}
-        {activeModule === 'reports' && <ReportsModule />}
+        {activeModule === 'reports' && <ReportsModule onEditVoucher={openEditVoucher} />}
         {activeModule === 'catalog' && <CatalogModule />}
         {activeModule === 'practice' && (
           <PracticeModule onPostExerciseToLedger={openPrefilledVoucher} />
@@ -143,9 +170,11 @@ const AppWorkspace: React.FC = () => {
 
 export function App() {
   return (
-    <AccountingProvider>
-      <AppWorkspace />
-    </AccountingProvider>
+    <ErrorBoundary>
+      <AccountingProvider>
+        <AppWorkspace />
+      </AccountingProvider>
+    </ErrorBoundary>
   );
 }
 

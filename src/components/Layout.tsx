@@ -27,6 +27,7 @@ import {
 import type { ModuleKey, VoucherType } from '../types/accounting';
 import { useAccounting } from '../context/AccountingContext';
 import { PRACTICE_EXERCISES } from '../data/practiceExercises';
+import { todayISO } from '../utils/format';
 
 interface LayoutProps {
   activeModule: ModuleKey;
@@ -72,7 +73,7 @@ export const Layout: React.FC<LayoutProps> = ({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `misa-amis-tt99-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `misa-amis-tt99-backup-${todayISO()}.json`;
       a.click();
       URL.revokeObjectURL(url);
       notify('Đã xuất file sao lưu dữ liệu kế toán (.json).');
@@ -82,7 +83,7 @@ export const Layout: React.FC<LayoutProps> = ({
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#f4f5f8]">
+    <div className="app-shell flex h-dvh w-full overflow-hidden bg-[#f4f5f8]">
       {/* Mobile overlay */}
       {mobileOpen && (
         <div
@@ -94,7 +95,7 @@ export const Layout: React.FC<LayoutProps> = ({
       {/* MISA AMIS Signature Charcoal Sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-50 flex flex-col bg-[#393a3d] text-white transition-all duration-200 lg:static ${
-          collapsed ? 'w-[64px]' : 'w-[228px]'
+          collapsed ? 'w-[64px]' : 'w-[244px]'
         } ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         {/* Brand Header */}

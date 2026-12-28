@@ -62,9 +62,20 @@ function getNetClosing(
   return { closingDebit: 0, closingCredit: Math.round(-net) };
 }
 
+export function getLeafAccountCodes(accounts: Account[]): Set<string> {
+  const leafSet = new Set<string>();
+  for (const acc of accounts) {
+    const hasChild = accounts.some(
+      (other) => other.code !== acc.code && other.code.startsWith(acc.code)
+    );
+    if (!hasChild) leafSet.add(acc.code);
+  }
+  return leafSet;
+}
+
 /**
  * Tính Bảng cân đối tài khoản (Trial Balance) theo Thông tư 99/2025/TT-BTC.
- * Hỗ trợ lọc theo kỳ (fromDate..toDate); phát sinh trước fromDate tự động cộng vào số dư đầu kỳ.
+ * Xác định tài khoản lá động (an toàn khi DN tự mở tiết khoản theo TT99).
  */
 export function computeTrialBalance(
   accounts: Account[],
@@ -73,14 +84,21 @@ export function computeTrialBalance(
   toDate?: string
 ): TrialBalanceSummary {
   const sortedAccounts = [...accounts].sort((a, b) => a.code.localeCompare(b.code));
+  const leafCodes = getLeafAccountCodes(sortedAccounts);
   const posted = vouchers.filter((v) => v.status === 'POSTED');
 
   const priorMap = new Map<string, { d: number; c: number }>();
   const periodMap = new Map<string, { d: number; c: number }>();
 
-  const addAmt = (map: Map<string, { d: number; c: number }>, code: string, side: 'd' | 'c', amt: number) => {
+  const addAmt = (
+    map: Map<string, { d: number; c: number }>,
+    code: string,
+    side: 'd' | 'c',
+    amt: number
+  ) => {
+    const safeAmt = Number.isFinite(amt) ? amt : 0;
     const cur = map.get(code) ?? { d: 0, c: 0 };
-    cur[side] += amt;
+    cur[side] += safeAmt;
     map.set(code, cur);
   };
 
@@ -94,19 +112,18 @@ export function computeTrialBalance(
     }
   }
 
-  // Compute direct (leaf) figures first for every account code
   const directMap = new Map<string, TrialBalanceRow>();
   for (const acc of sortedAccounts) {
     const prior = priorMap.get(acc.code) ?? { d: 0, c: 0 };
     const period = periodMap.get(acc.code) ?? { d: 0, c: 0 };
-    const openNet = getNetClosing(acc.openingDebit, acc.openingCredit, prior.d, prior.c);
+    const openNet = getNetClosing(acc.openingDebit || 0, acc.openingCredit || 0, prior.d, prior.c);
     const closeNet = getNetClosing(openNet.closingDebit, openNet.closingCredit, period.d, period.c);
 
     directMap.set(acc.code, {
       code: acc.code,
       name: acc.name,
       parentCode: acc.parentCode,
-      isDetail: acc.isDetail,
+      isDetail: leafCodes.has(acc.code),
       category: acc.category,
       openingDebit: openNet.closingDebit,
       openingCredit: openNet.closingCredit,
@@ -117,12 +134,11 @@ export function computeTrialBalance(
     });
   }
 
-  // Roll up child accounts to parent accounts cleanly
   const rows: TrialBalanceRow[] = sortedAccounts.map((acc) => {
-    const descendants = sortedAccounts.filter(
-      (other) => other.code !== acc.code && other.code.startsWith(acc.code) && other.isDetail
+    const leafDescendants = sortedAccounts.filter(
+      (other) => other.code !== acc.code && other.code.startsWith(acc.code) && leafCodes.has(other.code)
     );
-    if (descendants.length === 0) {
+    if (leafDescendants.length === 0) {
       return directMap.get(acc.code)!;
     }
 
@@ -134,7 +150,7 @@ export function computeTrialBalance(
     let closingDebit = own.closingDebit;
     let closingCredit = own.closingCredit;
 
-    for (const child of descendants) {
+    for (const child of leafDescendants) {
       const cRow = directMap.get(child.code)!;
       openingDebit += cRow.openingDebit;
       openingCredit += cRow.openingCredit;
@@ -155,9 +171,16 @@ export function computeTrialBalance(
     };
   });
 
-  // Grand totals sum over top-level accounts (length === 3) to avoid double counting parents + children
-  const topLevel = rows.filter((r) => r.code.length === 3);
-  const totals = topLevel.reduce(
+  // Grand totals sum over roots (accounts with no parent present in `sortedAccounts`) to avoid double counting
+  const allCodeSet = new Set(sortedAccounts.map((a) => a.code));
+  const rootRows = rows.filter((r) => {
+    for (let len = r.code.length - 1; len >= 1; len--) {
+      if (allCodeSet.has(r.code.slice(0, len))) return false;
+    }
+    return true;
+  });
+
+  const totals = rootRows.reduce(
     (acc, r) => ({
       openingDebit: acc.openingDebit + r.openingDebit,
       openingCredit: acc.openingCredit + r.openingCredit,
@@ -337,9 +360,11 @@ export interface PartnerDebtRow {
 export function computePartnerDebt(
   partners: Partner[],
   vouchers: Voucher[],
-  accountPrefix: '131' | '331'
+  accountPrefix: '131' | '331',
+  fromDate?: string,
+  toDate?: string
 ): PartnerDebtRow[] {
-  const posted = vouchers.filter((v) => v.status === 'POSTED');
+  const posted = vouchers.filter((v) => v.status === 'POSTED' && (!toDate || v.postedDate <= toDate));
   const relevantPartners = partners.filter((p) =>
     accountPrefix === '131'
       ? p.type === 'CUSTOMER' || p.type === 'BOTH'
@@ -347,21 +372,34 @@ export function computePartnerDebt(
   );
 
   return relevantPartners.map((p) => {
-    const openingBalance =
+    let openingBalance =
       accountPrefix === '131' ? p.openingReceivable ?? 0 : p.openingPayable ?? 0;
     let periodIncrease = 0;
     let periodDecrease = 0;
 
     for (const v of posted) {
+      const isPrior = Boolean(fromDate && v.postedDate < fromDate);
       for (const line of v.lines) {
         const linePartnerId = line.partnerId ?? v.partnerId;
         if (linePartnerId !== p.id) continue;
         if (accountPrefix === '131') {
-          if (line.debitAccount.startsWith('131')) periodIncrease += line.amount;
-          if (line.creditAccount.startsWith('131')) periodDecrease += line.amount;
+          if (line.debitAccount.startsWith('131')) {
+            if (isPrior) openingBalance += line.amount;
+            else periodIncrease += line.amount;
+          }
+          if (line.creditAccount.startsWith('131')) {
+            if (isPrior) openingBalance -= line.amount;
+            else periodDecrease += line.amount;
+          }
         } else {
-          if (line.creditAccount.startsWith('331')) periodIncrease += line.amount;
-          if (line.debitAccount.startsWith('331')) periodDecrease += line.amount;
+          if (line.creditAccount.startsWith('331')) {
+            if (isPrior) openingBalance += line.amount;
+            else periodIncrease += line.amount;
+          }
+          if (line.debitAccount.startsWith('331')) {
+            if (isPrior) openingBalance -= line.amount;
+            else periodDecrease += line.amount;
+          }
         }
       }
     }
@@ -371,10 +409,10 @@ export function computePartnerDebt(
       partnerCode: p.code,
       partnerName: p.name,
       taxCode: p.taxCode,
-      openingBalance,
-      periodIncrease,
-      periodDecrease,
-      closingBalance: openingBalance + periodIncrease - periodDecrease,
+      openingBalance: Math.round(openingBalance),
+      periodIncrease: Math.round(periodIncrease),
+      periodDecrease: Math.round(periodDecrease),
+      closingBalance: Math.round(openingBalance + periodIncrease - periodDecrease),
     };
   });
 }
@@ -387,17 +425,65 @@ export interface InventorySummaryRow {
   inValue: number;
   outQty: number;
   outValue: number;
+  glOutValue: number;
   closingQty: number;
   closingValue: number;
   avgUnitCost: number;
+  nextOutUnitCost: number;
 }
 
+/**
+ * Tính Tổng hợp Nhập - Xuất - Tồn theo phương pháp Bình quân gia quyền (BQGQ) hoặc FIFO.
+ * Sắp xếp Nhập trước Xuất khi cùng ngày hạch toán; trả về cả `outValue` theo phương pháp tính
+ * và `glOutValue` theo chứng từ đã ghi sổ để đối chiếu.
+ */
 export function computeInventorySummary(
   items: InventoryItem[],
   vouchers: Voucher[],
-  method: CostingMethod = 'BQGQ'
+  method: CostingMethod = 'BQGQ',
+  asOfDate?: string
 ): InventorySummaryRow[] {
-  const posted = filterPostedVouchers(vouchers);
+  const posted = filterPostedVouchers(vouchers, undefined, asOfDate);
+
+  // Flatten movements and sort: date asc -> IN before OUT on same date -> voucherNo asc
+  interface Movement {
+    postedDate: string;
+    voucherNo: string;
+    direction: 'IN' | 'OUT';
+    itemId: string;
+    quantity: number;
+    amount: number;
+  }
+
+  const movements: Movement[] = [];
+  for (const v of posted) {
+    for (const line of v.lines) {
+      if (!line.inventoryItemId || !line.quantity || line.quantity <= 0) continue;
+      const isIncoming =
+        line.inventoryDirection === 'IN' ||
+        (line.debitAccount.startsWith('15') && !line.creditAccount.startsWith('15'));
+      const isOutgoing =
+        line.inventoryDirection === 'OUT' ||
+        (line.creditAccount.startsWith('15') && !line.debitAccount.startsWith('15'));
+      if (!isIncoming && !isOutgoing) continue;
+
+      movements.push({
+        postedDate: v.postedDate,
+        voucherNo: v.voucherNo,
+        direction: isIncoming ? 'IN' : 'OUT',
+        itemId: line.inventoryItemId,
+        quantity: line.quantity,
+        amount: line.amount,
+      });
+    }
+  }
+
+  movements.sort(
+    (a, b) =>
+      a.postedDate.localeCompare(b.postedDate) ||
+      (a.direction === b.direction ? 0 : a.direction === 'IN' ? -1 : 1) ||
+      a.voucherNo.localeCompare(b.voucherNo)
+  );
 
   return items
     .filter((it) => it.category !== 'SERVICE')
@@ -405,9 +491,8 @@ export function computeInventorySummary(
       let inQty = 0;
       let inValue = 0;
       let outQty = 0;
-      let outValueFromLines = 0;
+      let glOutValue = 0;
 
-      // FIFO queue
       const fifoLots: { qty: number; unitCost: number }[] = [];
       if (item.openingQty > 0) {
         fifoLots.push({
@@ -418,56 +503,52 @@ export function computeInventorySummary(
 
       let fifoOutValue = 0;
 
-      for (const v of posted) {
-        for (const line of v.lines) {
-          if (line.inventoryItemId !== item.id || !line.quantity) continue;
-          const isIncoming =
-            line.inventoryDirection === 'IN' ||
-            (line.debitAccount.startsWith('15') && !line.creditAccount.startsWith('15'));
-          const isOutgoing =
-            line.inventoryDirection === 'OUT' ||
-            (line.creditAccount.startsWith('15') && !line.debitAccount.startsWith('15'));
-
-          if (isIncoming) {
-            inQty += line.quantity;
-            inValue += line.amount;
-            fifoLots.push({
-              qty: line.quantity,
-              unitCost: line.quantity > 0 ? line.amount / line.quantity : item.purchasePrice,
-            });
-          } else if (isOutgoing) {
-            outQty += line.quantity;
-            outValueFromLines += line.amount;
-            let remain = line.quantity;
-            while (remain > 0 && fifoLots.length > 0) {
-              const lot = fifoLots[0];
-              const take = Math.min(remain, lot.qty);
-              fifoOutValue += take * lot.unitCost;
-              lot.qty -= take;
-              remain -= take;
-              if (lot.qty <= 0) fifoLots.shift();
-            }
-            if (remain > 0) {
-              fifoOutValue += remain * item.purchasePrice;
-            }
+      for (const mv of movements) {
+        if (mv.itemId !== item.id) continue;
+        if (mv.direction === 'IN') {
+          inQty += mv.quantity;
+          inValue += mv.amount;
+          fifoLots.push({
+            qty: mv.quantity,
+            unitCost: mv.quantity > 0 ? mv.amount / mv.quantity : item.purchasePrice,
+          });
+        } else {
+          outQty += mv.quantity;
+          glOutValue += mv.amount;
+          let remain = mv.quantity;
+          while (remain > 0 && fifoLots.length > 0) {
+            const lot = fifoLots[0];
+            const take = Math.min(remain, lot.qty);
+            fifoOutValue += take * lot.unitCost;
+            lot.qty -= take;
+            remain -= take;
+            if (lot.qty <= 0) fifoLots.shift();
+          }
+          if (remain > 0) {
+            fifoOutValue += remain * item.purchasePrice;
           }
         }
       }
 
       const totalAvailQty = item.openingQty + inQty;
       const totalAvailVal = item.openingValue + inValue;
-      const avgUnitCost = totalAvailQty > 0 ? Math.round(totalAvailVal / totalAvailQty) : item.purchasePrice;
+      const exactAvgUnitCost = totalAvailQty > 0 ? totalAvailVal / totalAvailQty : item.purchasePrice;
+      const avgUnitCost = Math.round(exactAvgUnitCost);
 
-      const computedOutValue =
-        method === 'FIFO'
-          ? Math.round(fifoOutValue)
-          : outQty > 0
-            ? Math.round(outQty * avgUnitCost)
-            : 0;
+      // Compute exact unrounded BQGQ or FIFO outgoing cost
+      const outValue =
+        outQty > 0
+          ? method === 'FIFO'
+            ? Math.round(fifoOutValue)
+            : Math.round(exactAvgUnitCost * outQty)
+          : 0;
 
-      const outValue = outValueFromLines > 0 ? outValueFromLines : computedOutValue;
       const closingQty = totalAvailQty - outQty;
       const closingValue = Math.max(0, Math.round(totalAvailVal - outValue));
+      const nextOutUnitCost =
+        method === 'FIFO'
+          ? Math.round(fifoLots[0]?.unitCost ?? avgUnitCost)
+          : avgUnitCost;
 
       return {
         item,
@@ -477,9 +558,11 @@ export function computeInventorySummary(
         inValue,
         outQty,
         outValue,
+        glOutValue: Math.round(glOutValue),
         closingQty,
         closingValue,
         avgUnitCost,
+        nextOutUnitCost,
       };
     });
 }
@@ -506,7 +589,6 @@ export function computeIncomeStatementB02(
 ): { lines: FinancialLineItem[]; netProfit: number; totalRevenue: number; totalExpense: number } {
   const posted = filterPostedVouchers(vouchers, fromDate, toDate);
 
-  // Exclude closing entries (KC / 911) when reading operating revenue & expense turnover
   const sumSide = (prefixes: string[], side: 'debit' | 'credit') => {
     let total = 0;
     for (const v of posted) {
@@ -560,7 +642,6 @@ export function computeIncomeStatementB02(
     { code: '60', name: '17. Lợi nhuận sau thuế thu nhập doanh nghiệp', amount: m60, isTotal: true, formula: '60 = 50 - 51 - 52' },
   ];
 
-  // suppress unused warning if needed
   void accounts;
 
   return {
@@ -573,13 +654,14 @@ export function computeIncomeStatementB02(
 
 /**
  * Báo cáo tình hình tài chính — Mẫu B01-DN (Thông tư 99/2025/TT-BTC)
- * Đổi tên từ "Bảng cân đối kế toán" sang "Báo cáo tình hình tài chính".
- * Tổng cộng Tài sản (Mã 280) = Tổng cộng Nguồn vốn (Mã 440).
+ * Đầy đủ Mã 132 (Trả trước người bán - Dư Nợ 331), tách công nợ 2 bên theo từng đối tượng (nếu truyền partners),
+ * phân loại lại số dư Nợ của 333/334/338 sang Tài sản, bổ sung 243 & 347.
  */
 export function computeBalanceSheetB01(
   accounts: Account[],
   vouchers: Voucher[],
-  toDate?: string
+  toDate?: string,
+  partners?: Partner[]
 ): {
   lines: FinancialLineItem[];
   totalAssets: number;
@@ -608,26 +690,79 @@ export function computeBalanceSheetB01(
   const creditOnly = (codes: string[]) =>
     codes.reduce((sum, c) => sum + (byCode.get(c)?.closingCredit ?? 0), 0);
 
-  // Unclosed Revenue & Expense (5xx, 6xx, 7xx, 8xx, 911) roll temporarily into Mã 421b so B01 stays balanced mid-period
+  // Dual-sided 131 & 331: compute per partner if partners provided (reconciling any unallocated GL delta)
+  const splitDualSide = (prefix: '131' | '331'): { debitTotal: number; creditTotal: number } => {
+    const glNetDebit = netDebit([prefix]);
+    if (!partners || partners.length === 0) {
+      return {
+        debitTotal: Math.max(0, glNetDebit),
+        creditTotal: Math.max(0, -glNetDebit),
+      };
+    }
+    const debtRows = computePartnerDebt(partners, vouchers, prefix, undefined, toDate);
+    let debitTotal = 0;
+    let creditTotal = 0;
+    let partnerNetDebit = 0;
+
+    for (const r of debtRows) {
+      if (prefix === '131') {
+        partnerNetDebit += r.closingBalance;
+        if (r.closingBalance >= 0) debitTotal += r.closingBalance;
+        else creditTotal += -r.closingBalance;
+      } else {
+        // For 331, closingBalance > 0 means credit payable; < 0 means debit prepayment to supplier
+        partnerNetDebit -= r.closingBalance;
+        if (r.closingBalance >= 0) creditTotal += r.closingBalance;
+        else debitTotal += -r.closingBalance;
+      }
+    }
+
+    // Reconcile any unallocated GL entries (vouchers without partnerId)
+    const unallocatedDebit = glNetDebit - partnerNetDebit;
+    if (unallocatedDebit > 0) debitTotal += unallocatedDebit;
+    else if (unallocatedDebit < 0) creditTotal += -unallocatedDebit;
+
+    return { debitTotal: Math.round(debitTotal), creditTotal: Math.round(creditTotal) };
+  };
+
+  const dual131 = splitDualSide('131');
+  const dual331 = splitDualSide('331');
+
+  // Unclosed Revenue & Expense (5xx, 6xx, 7xx, 8xx, 911) roll temporarily into Mã 421b
   const unclosedNet = tb.rows
     .filter((r) => r.code.length === 3 && ['5', '6', '7', '8', '9'].includes(r.code[0]))
     .reduce((sum, r) => sum + (r.closingCredit - r.closingDebit), 0);
+
+  // Reclassify overpaid taxes / payroll / other liabilities (net debit on 333, 334, 338) to Assets
+  const tax333NetCredit = netCredit(['333']);
+  const taxReceivable163 = Math.max(0, -tax333NetCredit);
+  const taxPayable313 = Math.max(0, tax333NetCredit);
+
+  const payroll334NetCredit = netCredit(['334']);
+  const payrollReceivable = Math.max(0, -payroll334NetCredit);
+  const payrollPayable314 = Math.max(0, payroll334NetCredit);
+
+  const other338NetCredit = netCredit(['338', '344', '352', '353']);
+  const otherLiabReceivable = Math.max(0, -other338NetCredit);
+  const otherPayable319 = Math.max(0, other338NetCredit);
 
   // A. TÀI SẢN NGẮN HẠN (Mã 100)
   const m111 = netDebit(['111', '112', '113']);
   const m110 = m111;
   const m120 = netDebit(['121', '128']);
-  const m131 = debitOnly(['131']);
-  const m136 = netDebit(['136', '138', '141']);
+  const m131 = dual131.debitTotal;
+  const m132 = dual331.debitTotal; // Trả trước cho người bán ngắn hạn (Dư Nợ 331)
+  const m136 = netDebit(['136', '138', '141']) + payrollReceivable + otherLiabReceivable;
   const m137 = -creditOnly(['2293']);
-  const m130 = m131 + m136 + m137;
+  const m130 = m131 + m132 + m136 + m137;
   const m141 = netDebit(['151', '152', '153', '154', '155', '156', '157']);
   const m149 = -creditOnly(['2294']);
   const m140 = m141 + m149;
-  const m150 = netDebit(['2152', '2153']); // Tài sản sinh học ngắn hạn (điểm mới TT99)
+  const m150 = netDebit(['2152', '2153']); // Tài sản sinh học ngắn hạn (TT99)
   const m161 = netDebit(['242']);
   const m162 = netDebit(['133']);
-  const m160 = m161 + m162;
+  const m163 = taxReceivable163;
+  const m160 = m161 + m162 + m163;
   const m100 = m110 + m120 + m130 + m140 + m150 + m160;
 
   // B. TÀI SẢN DÀI HẠN (Mã 200)
@@ -640,22 +775,26 @@ export function computeBalanceSheetB01(
   const m235 = netDebit(['2151']); // Tài sản sinh học dài hạn (TT99)
   const m240 = netDebit(['241']); // Gồm 2414 Nâng cấp TSCĐ (TT99)
   const m250 = netDebit(['221', '222', '228']);
-  const m260 = netDebit(['244']);
+  const m262 = netDebit(['243']); // Tài sản thuế TNDN hoãn lại
+  const m268 = netDebit(['244']);
+  const m260 = m262 + m268;
   const m200 = m220 + m230 + m235 + m240 + m250 + m260;
 
   const m280 = m100 + m200;
 
   // C. NỢ PHẢI TRẢ (Mã 300)
-  const m311 = creditOnly(['331']);
-  const m312 = creditOnly(['131']); // Người mua trả tiền trước
-  const m313 = netCredit(['333']);
-  const m314 = netCredit(['334']);
+  const m311 = dual331.creditTotal;
+  const m312 = dual131.creditTotal; // Người mua trả tiền trước
+  const m313 = taxPayable313;
+  const m314 = payrollPayable314;
   const m315 = netCredit(['335']);
   const m318 = netCredit(['332']); // Phải trả cổ tức, lợi nhuận (TK mới TT99)
-  const m319 = netCredit(['338', '344', '352', '353']);
+  const m319 = otherPayable319;
   const m320 = netCredit(['341']);
   const m310 = m311 + m312 + m313 + m314 + m315 + m318 + m319 + m320;
-  const m300 = m310;
+  const m335 = netCredit(['347']); // Thuế thu nhập hoãn lại phải trả
+  const m330 = m335;
+  const m300 = m310 + m330;
 
   // D. VỐN CHỦ SỞ HỮU (Mã 400)
   const m411 = netCredit(['411']);
@@ -677,15 +816,17 @@ export function computeBalanceSheetB01(
     { code: '120', name: 'II. Đầu tư tài chính ngắn hạn (TK 121, 128)', amount: m120, isTotal: true, indent: 1 },
     { code: '130', name: 'III. Các khoản phải thu ngắn hạn', amount: m130, isTotal: true, indent: 1 },
     { code: '131', name: '1. Phải thu ngắn hạn của khách hàng (Dư Nợ 131)', amount: m131, indent: 2 },
-    { code: '136', name: '2. Phải thu khác & Tạm ứng (136, 138, 141)', amount: m136, indent: 2 },
-    { code: '137', name: '3. Dự phòng phải thu ngắn hạn khó đòi (2293)', amount: m137, indent: 2 },
+    { code: '132', name: '2. Trả trước cho người bán ngắn hạn (Dư Nợ 331)', amount: m132, indent: 2 },
+    { code: '136', name: '3. Phải thu khác & Tạm ứng (136, 138, 141)', amount: m136, indent: 2 },
+    { code: '137', name: '4. Dự phòng phải thu ngắn hạn khó đòi (2293)', amount: m137, indent: 2 },
     { code: '140', name: 'IV. Hàng tồn kho', amount: m140, isTotal: true, indent: 1 },
     { code: '141', name: '1. Hàng tồn kho (151–157)', amount: m141, indent: 2 },
     { code: '149', name: '2. Dự phòng giảm giá hàng tồn kho (2294)', amount: m149, indent: 2 },
-    { code: '150', name: 'V. Tài sản sinh học ngắn hạn (TK 2152, 2153 — Mới TT99)', amount: m150, isTotal: true, indent: 1 },
+    { code: '150', name: 'V. Tài sản sinh học ngắn hạn (TK 2152, 2153 — Mới TT99)', amount: m150, indent: 1 },
     { code: '160', name: 'VI. Tài sản ngắn hạn khác', amount: m160, isTotal: true, indent: 1 },
     { code: '161', name: '1. Chi phí trả trước (TK 242)', amount: m161, indent: 2 },
     { code: '162', name: '2. Thuế GTGT được khấu trừ (TK 133)', amount: m162, indent: 2 },
+    { code: '163', name: '3. Thuế và các khoản khác phải thu Nhà nước (Dư Nợ 333)', amount: m163, indent: 2 },
 
     { code: '200', name: 'B. TÀI SẢN DÀI HẠN', amount: m200, isHeader: true, isTotal: true },
     { code: '220', name: 'I. Tài sản cố định', amount: m220, isTotal: true, indent: 1 },
@@ -697,7 +838,9 @@ export function computeBalanceSheetB01(
     { code: '235', name: 'III. Tài sản sinh học dài hạn (TK 2151 — Mới TT99)', amount: m235, indent: 1 },
     { code: '240', name: 'IV. Tài sản dở dang dài hạn (TK 241, gồm 2414 Nâng cấp TSCĐ)', amount: m240, indent: 1 },
     { code: '250', name: 'V. Đầu tư tài chính dài hạn (221, 222, 228)', amount: m250, indent: 1 },
-    { code: '260', name: 'VI. Tài sản dài hạn khác (TK 244)', amount: m260, indent: 1 },
+    { code: '260', name: 'VI. Tài sản dài hạn khác', amount: m260, isTotal: true, indent: 1 },
+    { code: '262', name: '1. Tài sản thuế thu nhập hoãn lại (TK 243)', amount: m262, indent: 2 },
+    { code: '268', name: '2. Tài sản dài hạn khác (TK 244)', amount: m268, indent: 2 },
 
     { code: '280', name: 'TỔNG CỘNG TÀI SẢN (280 = 100 + 200)', amount: m280, isHeader: true, isTotal: true },
 
@@ -705,12 +848,14 @@ export function computeBalanceSheetB01(
     { code: '310', name: 'I. Nợ ngắn hạn', amount: m310, isTotal: true, indent: 1 },
     { code: '311', name: '1. Phải trả người bán ngắn hạn (Dư Có 331)', amount: m311, indent: 2 },
     { code: '312', name: '2. Người mua trả tiền trước ngắn hạn (Dư Có 131)', amount: m312, indent: 2 },
-    { code: '313', name: '3. Thuế và các khoản phải nộp Nhà nước (TK 333)', amount: m313, indent: 2 },
+    { code: '313', name: '3. Thuế và các khoản phải nộp Nhà nước (Dư Có 333)', amount: m313, indent: 2 },
     { code: '314', name: '4. Phải trả người lao động (TK 334)', amount: m314, indent: 2 },
     { code: '315', name: '5. Chi phí phải trả ngắn hạn (TK 335)', amount: m315, indent: 2 },
     { code: '318', name: '6. Phải trả cổ tức, lợi nhuận (TK 332 — Mới TT99)', amount: m318, indent: 2 },
     { code: '319', name: '7. Phải trả ngắn hạn khác & Quỹ (338, 344, 352, 353)', amount: m319, indent: 2 },
     { code: '320', name: '8. Vay và nợ thuê tài chính (TK 341)', amount: m320, indent: 2 },
+    { code: '330', name: 'II. Nợ dài hạn', amount: m330, indent: 1 },
+    { code: '335', name: '1. Thuế thu nhập hoãn lại phải trả (TK 347)', amount: m335, indent: 2 },
 
     { code: '400', name: 'D. VỐN CHỦ SỞ HỮU', amount: m400, isHeader: true, isTotal: true },
     { code: '410', name: 'I. Vốn chủ sở hữu', amount: m410, isTotal: true, indent: 1 },
@@ -736,6 +881,8 @@ export function computeBalanceSheetB01(
 
 /**
  * Báo cáo lưu chuyển tiền tệ — Mẫu B03-DN (Phương pháp trực tiếp, TT99/2025/TT-BTC)
+ * Tách đúng dòng tiền Đầu tư cho tiền gửi có kỳ hạn (TK 128 — Mã 23/24) & thuế GTGT TSCĐ (1332 — Mã 21),
+ * tách Thuế TNDN đã nộp (3334 — Mã 05) khỏi các khoản thuế khác (Mã 07).
  */
 export function computeCashFlowB03(
   accounts: Account[],
@@ -743,7 +890,8 @@ export function computeCashFlowB03(
   fromDate?: string,
   toDate?: string
 ): { lines: FinancialLineItem[]; openingCash: number; closingCash: number; netChange: number } {
-  const isCash = (code: string) => code.startsWith('111') || code.startsWith('112') || code.startsWith('113');
+  const isCash = (code: string) =>
+    code.startsWith('111') || code.startsWith('112') || code.startsWith('113');
   const tb = computeTrialBalance(accounts, vouchers, fromDate, toDate);
 
   const openingCash = tb.rows
@@ -752,42 +900,59 @@ export function computeCashFlowB03(
 
   const posted = filterPostedVouchers(vouchers, fromDate, toDate);
 
-  let cf01 = 0; // Tiền thu từ bán hàng, cung cấp DV & doanh thu khác
-  let cf02 = 0; // Tiền chi trả cho người cung cấp hàng hóa, dịch vụ
-  let cf03 = 0; // Tiền chi trả cho người lao động
-  let cf04 = 0; // Tiền lãi vay đã trả
-  let cf05 = 0; // Thuế TNDN & thuế khác đã nộp
+  let cf01 = 0; // Thu từ bán hàng, cung cấp DV & DT khác
+  let cf02 = 0; // Chi trả NCC hàng hóa, dịch vụ (331, 15x, 1331, 242, 6417, 6427)
+  let cf03 = 0; // Chi trả người lao động (334)
+  let cf04 = 0; // Tiền lãi vay đã trả (635)
+  let cf05 = 0; // Thuế TNDN đã nộp (3334)
   let cf06 = 0; // Tiền thu khác từ HĐKD
-  let cf07 = 0; // Tiền chi khác cho HĐKD
-  let cf21 = 0; // Tiền chi mua sắm, xây dựng TSCĐ (211, 213, 241)
-  let cf27 = 0; // Tiền thu lãi cho vay, cổ tức
-  let cf31 = 0; // Tiền thu từ phát hành CP / góp vốn
-  let cf33 = 0; // Tiền thu từ đi vay
-  let cf34 = 0; // Tiền trả nợ gốc vay
-  let cf36 = 0; // Cổ tức, lợi nhuận đã trả cho CSH (TK 332)
+  let cf07 = 0; // Tiền chi khác cho HĐKD (gồm thuế GTGT/TNCN/phí khác 333x != 3334)
+  let cf21 = 0; // Chi mua sắm, xây dựng, nâng cấp TSCĐ & TSSH (211, 213, 215, 241, 1332)
+  let cf23 = 0; // Chi cho vay, gửi tiền có kỳ hạn, mua công cụ nợ (128, 121)
+  let cf24 = 0; // Thu hồi cho vay, tiền gửi có kỳ hạn (128, 121)
+  let cf27 = 0; // Tiền thu lãi cho vay, cổ tức, lợi nhuận được chia (515)
+  let cf31 = 0; // Thu từ phát hành CP / nhận vốn góp (411)
+  let cf33 = 0; // Thu từ đi vay (341)
+  let cf34 = 0; // Trả nợ gốc vay (341)
+  let cf36 = 0; // Cổ tức, lợi nhuận đã trả CSH (332)
 
   for (const v of posted) {
     for (const l of v.lines) {
       const dCash = isCash(l.debitAccount);
       const cCash = isCash(l.creditAccount);
-      if (dCash && cCash) continue; // Internal cash transfer (e.g., 111 <-> 112)
+      if (dCash && cCash) continue;
 
       if (dCash) {
         const c = l.creditAccount;
         if (c.startsWith('131') || c.startsWith('511') || c.startsWith('3331')) cf01 += l.amount;
+        else if (c.startsWith('128') || c.startsWith('121')) cf24 += l.amount;
         else if (c.startsWith('515')) cf27 += l.amount;
         else if (c.startsWith('411')) cf31 += l.amount;
         else if (c.startsWith('341')) cf33 += l.amount;
         else cf06 += l.amount;
       } else if (cCash) {
         const d = l.debitAccount;
-        if (d.startsWith('331') || d.startsWith('15') || d.startsWith('133') || d.startsWith('242'))
+        if (
+          d.startsWith('331') ||
+          d.startsWith('15') ||
+          d === '1331' ||
+          d.startsWith('242') ||
+          d === '6417' ||
+          d === '6427'
+        ) {
           cf02 -= l.amount;
-        else if (d.startsWith('334')) cf03 -= l.amount;
+        } else if (d.startsWith('334')) cf03 -= l.amount;
         else if (d.startsWith('635')) cf04 -= l.amount;
-        else if (d.startsWith('333')) cf05 -= l.amount;
-        else if (d.startsWith('211') || d.startsWith('213') || d.startsWith('241') || d.startsWith('215'))
+        else if (d === '3334') cf05 -= l.amount;
+        else if (
+          d.startsWith('211') ||
+          d.startsWith('213') ||
+          d.startsWith('241') ||
+          d.startsWith('215') ||
+          d === '1332'
+        ) {
           cf21 -= l.amount;
+        } else if (d.startsWith('128') || d.startsWith('121')) cf23 -= l.amount;
         else if (d.startsWith('341')) cf34 -= l.amount;
         else if (d.startsWith('332')) cf36 -= l.amount;
         else cf07 -= l.amount;
@@ -796,7 +961,7 @@ export function computeCashFlowB03(
   }
 
   const cf20 = cf01 + cf02 + cf03 + cf04 + cf05 + cf06 + cf07;
-  const cf30 = cf21 + cf27;
+  const cf30 = cf21 + cf23 + cf24 + cf27;
   const cf40 = cf31 + cf33 + cf34 + cf36;
   const cf50 = cf20 + cf30 + cf40;
   const cf70 = openingCash + cf50;
@@ -807,14 +972,16 @@ export function computeCashFlowB03(
     { code: '02', name: '2. Tiền chi trả cho người cung cấp hàng hóa và dịch vụ', amount: cf02, indent: 1 },
     { code: '03', name: '3. Tiền chi trả cho người lao động', amount: cf03, indent: 1 },
     { code: '04', name: '4. Tiền lãi vay đã trả', amount: cf04, indent: 1 },
-    { code: '05', name: '5. Thuế và các khoản đã nộp Ngân sách Nhà nước', amount: cf05, indent: 1 },
+    { code: '05', name: '5. Thuế thu nhập doanh nghiệp đã nộp (TK 3334)', amount: cf05, indent: 1 },
     { code: '06', name: '6. Tiền thu khác từ hoạt động kinh doanh', amount: cf06, indent: 1 },
-    { code: '07', name: '7. Tiền chi khác cho hoạt động kinh doanh', amount: cf07, indent: 1 },
+    { code: '07', name: '7. Tiền chi khác cho hoạt động kinh doanh (gồm nộp thuế GTGT/TNCN)', amount: cf07, indent: 1 },
     { code: '20', name: 'Lưu chuyển tiền thuần từ hoạt động kinh doanh', amount: cf20, isTotal: true },
 
     { code: 'II', name: 'II. LƯU CHUYỂN TIỀN TỪ HOẠT ĐỘNG ĐẦU TƯ', amount: cf30, isHeader: true, isTotal: true },
     { code: '21', name: '1. Tiền chi để mua sắm, xây dựng, nâng cấp TSCĐ & TSSH', amount: cf21, indent: 1 },
-    { code: '27', name: '2. Tiền thu lãi cho vay, cổ tức và lợi nhuận được chia', amount: cf27, indent: 1 },
+    { code: '23', name: '2. Tiền chi cho vay, gửi có kỳ hạn, mua công cụ nợ (TK 128, 121)', amount: cf23, indent: 1 },
+    { code: '24', name: '3. Tiền thu hồi cho vay, rút tiền gửi có kỳ hạn (TK 128, 121)', amount: cf24, indent: 1 },
+    { code: '27', name: '4. Tiền thu lãi cho vay, cổ tức và lợi nhuận được chia', amount: cf27, indent: 1 },
     { code: '30', name: 'Lưu chuyển tiền thuần từ hoạt động đầu tư', amount: cf30, isTotal: true },
 
     { code: 'III', name: 'III. LƯU CHUYỂN TIỀN TỪ HOẠT ĐỘNG TÀI CHÍNH', amount: cf40, isHeader: true, isTotal: true },
@@ -833,7 +1000,8 @@ export function computeCashFlowB03(
 }
 
 /**
- * Tạo bút toán kết chuyển lãi lỗ cuối kỳ theo Thông tư 99/2025/TT-BTC
+ * Tạo bút toán kết chuyển lãi lỗ cuối kỳ theo Thông tư 99/2025/TT-BTC.
+ * Xử lý đầy đủ các trường hợp 521 > 5111, chi phí có số dư Có (vd 8212), và tự mở tiết khoản.
  */
 export function generateClosingLines(
   accounts: Account[],
@@ -841,37 +1009,53 @@ export function generateClosingLines(
   toDate?: string
 ): { lines: JournalLine[]; netProfit: number } {
   const tb = computeTrialBalance(accounts, vouchers, undefined, toDate);
-  const detailRows = tb.rows.filter((r) => r.isDetail);
+  const leafCodes = getLeafAccountCodes(accounts);
+  const detailRows = tb.rows.filter((r) => leafCodes.has(r.code));
   const lines: JournalLine[] = [];
 
-  let totalTo911Credit = 0;
-  let totalTo911Debit = 0;
+  // Track running net credit balance for every 511x leaf account so 521x closes cleanly
+  const rev511Rows = detailRows.filter((x) => x.code.startsWith('511'));
+  const targetRev511 =
+    rev511Rows.find((r) => r.closingCredit - r.closingDebit > 0)?.code ??
+    rev511Rows.find((r) => r.code === '5111')?.code ??
+    '5111';
 
-  // 1. Giảm trừ doanh thu 521 -> 5111
+  let deductFromTarget511 = 0;
+
+  // 1. Giảm trừ doanh thu 521 -> target 511x
   for (const r of detailRows.filter((x) => x.code.startsWith('521'))) {
     const bal = r.closingDebit - r.closingCredit;
     if (bal > 0) {
+      deductFromTarget511 += bal;
       lines.push({
         id: generateId('kc'),
-        description: `Kết chuyển giảm trừ doanh thu TK ${r.code}`,
-        debitAccount: '5111',
+        description: `Kết chuyển giảm trừ doanh thu TK ${r.code} sang ${targetRev511}`,
+        debitAccount: targetRev511,
         creditAccount: r.code,
         amount: bal,
+      });
+    } else if (bal < 0) {
+      deductFromTarget511 += bal;
+      lines.push({
+        id: generateId('kc'),
+        description: `Kết chuyển điều chỉnh giảm trừ doanh thu TK ${r.code}`,
+        debitAccount: r.code,
+        creditAccount: targetRev511,
+        amount: -bal,
       });
     }
   }
 
-  // 2. Doanh thu & thu nhập (511, 515, 711) -> Có 911
+  let totalTo911Credit = 0;
+  let totalTo911Debit = 0;
+
+  // 2. Doanh thu & thu nhập (511, 515, 711) <-> 911
   for (const r of detailRows.filter(
     (x) => x.code.startsWith('511') || x.code.startsWith('515') || x.code.startsWith('711')
   )) {
     let bal = r.closingCredit - r.closingDebit;
-    // Adjust 5111 for 521 just transferred above
-    if (r.code === '5111') {
-      const deduct = lines
-        .filter((l) => l.debitAccount === '5111')
-        .reduce((s, l) => s + l.amount, 0);
-      bal -= deduct;
+    if (r.code === targetRev511) {
+      bal -= deductFromTarget511;
     }
     if (bal > 0) {
       totalTo911Credit += bal;
@@ -882,10 +1066,19 @@ export function generateClosingLines(
         creditAccount: '911',
         amount: bal,
       });
+    } else if (bal < 0) {
+      totalTo911Debit += -bal;
+      lines.push({
+        id: generateId('kc'),
+        description: `Kết chuyển giảm trừ/điều chỉnh doanh thu TK ${r.code} sang 911`,
+        debitAccount: '911',
+        creditAccount: r.code,
+        amount: -bal,
+      });
     }
   }
 
-  // 3. Chi phí (632, 635, 641, 642, 811, 821) -> Nợ 911
+  // 3. Chi phí (632, 635, 641, 642, 811, 821) <-> 911
   for (const r of detailRows.filter(
     (x) =>
       x.code.startsWith('632') ||
@@ -904,6 +1097,16 @@ export function generateClosingLines(
         debitAccount: '911',
         creditAccount: r.code,
         amount: bal,
+      });
+    } else if (bal < 0) {
+      // E.g. deferred tax benefit (8212 credit balance) or reversed cost
+      totalTo911Credit += -bal;
+      lines.push({
+        id: generateId('kc'),
+        description: `Kết chuyển ghi giảm chi phí TK ${r.code} sang 911`,
+        debitAccount: r.code,
+        creditAccount: '911',
+        amount: -bal,
       });
     }
   }
@@ -935,7 +1138,7 @@ export function generateClosingLines(
  * Tính thuế TNCN lũy tiến 7 bậc theo Luật Thuế TNCN Việt Nam
  */
 export function calculateVietnamPIT(taxableIncome: number): number {
-  if (taxableIncome <= 0) return 0;
+  if (!Number.isFinite(taxableIncome) || taxableIncome <= 0) return 0;
   const brackets = [
     { limit: 5_000_000, rate: 0.05 },
     { limit: 10_000_000, rate: 0.1 },
@@ -957,27 +1160,41 @@ export function calculateVietnamPIT(taxableIncome: number): number {
   return Math.round(tax);
 }
 
+// Trần đóng BHXH/BHYT/KPCĐ = 20 × lương cơ sở (2.340.000 đ = 46.800.000 đ)
+const BHXH_BHYT_CAP = 46_800_000;
+// Trần đóng BHTN = 20 × lương tối thiểu vùng I (4.960.000 đ = 99.200.000 đ)
+const BHTN_CAP = 99_200_000;
+
 export function buildPayrollRow(
   emp: Partner,
   workDays = 22,
   standardDays = 22
 ): PayrollRow {
-  const baseSalary = emp.baseSalary ?? 12_000_000;
-  const allowance = emp.allowance ?? 1_000_000;
-  const ratio = standardDays > 0 ? workDays / standardDays : 1;
-  const grossSalary = Math.round((baseSalary + allowance) * ratio);
-  const insuranceBase = baseSalary;
+  const safeBase = Number.isFinite(emp.baseSalary) && (emp.baseSalary ?? 0) >= 0 ? (emp.baseSalary ?? 12_000_000) : 12_000_000;
+  const safeAllowance = Number.isFinite(emp.allowance) && (emp.allowance ?? 0) >= 0 ? (emp.allowance ?? 1_000_000) : 1_000_000;
+  const safeStandard = standardDays > 0 ? standardDays : 22;
+  const safeWorkDays = Number.isFinite(workDays) ? Math.max(0, Math.min(workDays, safeStandard + 10)) : safeStandard;
 
-  const bhxhEmp = Math.round(insuranceBase * 0.08);
-  const bhytEmp = Math.round(insuranceBase * 0.015);
-  const bhtnEmp = Math.round(insuranceBase * 0.01);
+  const ratio = safeWorkDays / safeStandard;
+  const grossSalary = Math.round((safeBase + safeAllowance) * ratio);
 
-  const bhxhCo = Math.round(insuranceBase * 0.175);
-  const bhytCo = Math.round(insuranceBase * 0.03);
-  const bhtnCo = Math.round(insuranceBase * 0.01);
-  const kpcdCo = Math.round(insuranceBase * 0.02);
+  // Quy định BHXH: nghỉ không lương từ 14 ngày làm việc trở lên trong tháng (hoặc công = 0) thì không đóng BH tháng đó
+  const unpaidDays = Math.max(0, safeStandard - safeWorkDays);
+  const eligibleForInsurance = safeWorkDays > 0 && unpaidDays < 14;
 
-  const dependents = emp.dependents ?? 0;
+  const bhxhBase = eligibleForInsurance ? Math.min(safeBase, BHXH_BHYT_CAP) : 0;
+  const bhtnBase = eligibleForInsurance ? Math.min(safeBase, BHTN_CAP) : 0;
+
+  const bhxhEmp = Math.round(bhxhBase * 0.08);
+  const bhytEmp = Math.round(bhxhBase * 0.015);
+  const bhtnEmp = Math.round(bhtnBase * 0.01);
+
+  const bhxhCo = Math.round(bhxhBase * 0.175);
+  const bhytCo = Math.round(bhxhBase * 0.03);
+  const bhtnCo = Math.round(bhtnBase * 0.01);
+  const kpcdCo = Math.round(bhxhBase * 0.02);
+
+  const dependents = Number.isFinite(emp.dependents) && (emp.dependents ?? 0) > 0 ? Math.floor(emp.dependents!) : 0;
   const personalDeduction = 11_000_000;
   const dependentDeduction = dependents * 4_400_000;
   const taxableIncome = Math.max(
@@ -985,7 +1202,7 @@ export function buildPayrollRow(
     grossSalary - (bhxhEmp + bhytEmp + bhtnEmp) - personalDeduction - dependentDeduction
   );
   const pitTax = calculateVietnamPIT(taxableIncome);
-  const netSalary = grossSalary - bhxhEmp - bhytEmp - bhtnEmp - pitTax;
+  const netSalary = Math.max(0, grossSalary - bhxhEmp - bhytEmp - bhtnEmp - pitTax);
 
   const isSalesDept = (emp.department ?? '').toLowerCase().includes('kinh doanh');
 
@@ -994,12 +1211,12 @@ export function buildPayrollRow(
     employeeCode: emp.code,
     employeeName: emp.name,
     department: emp.department ?? 'Hành chính - Kế toán',
-    baseSalary,
-    allowance,
-    standardDays,
-    workDays,
+    baseSalary: safeBase,
+    allowance: safeAllowance,
+    standardDays: safeStandard,
+    workDays: safeWorkDays,
     grossSalary,
-    insuranceBase,
+    insuranceBase: bhxhBase,
     bhxhEmp,
     bhytEmp,
     bhtnEmp,
@@ -1029,7 +1246,7 @@ export interface PracticeGradeResult {
 }
 
 /**
- * Chấm điểm bài tập định khoản Nợ / Có (không phụ thuộc thứ tự dòng, hỗ trợ bút toán ghép)
+ * Chấm điểm bài tập định khoản Nợ / Có (không phụ thuộc thứ tự dòng, chấp nhận cả tiết khoản con tự mở theo TT99)
  */
 export function gradePracticeSubmission(
   exercise: PracticeExercise,
@@ -1047,11 +1264,10 @@ export function gradePracticeSubmission(
   const items: GradeFeedbackItem[] = [];
   let matchedCount = 0;
 
+  // Chấp nhận khớp chính xác hoặc tiết khoản chi tiết thuộc tài khoản chuẩn (quyền tự chủ TT99)
   const matchAccount = (userCode: string, expectedCode: string) => {
-    if (userCode === expectedCode) return true;
-    // Allow level-1 parent if exact match fails only when expected is parent, or child matching parent (e.g., 1121 for 112)
-    if (expectedCode.length === 3 && userCode.startsWith(expectedCode)) return true;
-    return false;
+    if (!userCode || !expectedCode) return false;
+    return userCode === expectedCode || userCode.startsWith(expectedCode);
   };
 
   for (const exp of exercise.expectedEntries) {

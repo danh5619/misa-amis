@@ -1,8 +1,17 @@
-import React, { useMemo, useState } from 'react';
-import { X, Plus, Trash2, Calculator, Printer, FileText, Sparkles } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { X, Plus, Trash2, Calculator, Printer, FileText, Sparkles, Lock } from 'lucide-react';
 import type { InvoiceMeta, JournalLine, Voucher, VoucherType } from '../types/accounting';
 import { useAccounting } from '../context/AccountingContext';
-import { formatVND, generateId, getNextVoucherNo, todayISO, VOUCHER_META } from '../utils/format';
+import { computeInventorySummary } from '../engine/accountingEngine';
+import {
+  formatDateVN,
+  formatVND,
+  generateId,
+  getNextVoucherNo,
+  parseSafeNonNegativeNumber,
+  todayISO,
+  VOUCHER_META,
+} from '../utils/format';
 
 interface VoucherModalProps {
   initialVoucher?: Voucher | null;
@@ -19,10 +28,15 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
   prefillDescription,
   onClose,
 }) => {
-  const { accounts, partners, bankAccounts, inventoryItems, vouchers, saveVoucher, notify } =
+  const { company, accounts, partners, bankAccounts, inventoryItems, vouchers, saveVoucher, notify } =
     useAccounting();
 
   const isEditing = Boolean(initialVoucher);
+  const isLocked = Boolean(
+    initialVoucher && company?.lockedUntil && initialVoucher.postedDate <= company.lockedUntil
+  );
+  const defaultSeries = `1C${String(company?.fiscalYear ?? 2026).slice(-2)}TMA`;
+
   const [voucherType, setVoucherType] = useState<VoucherType>(
     initialVoucher?.voucherType ?? defaultType
   );
@@ -88,10 +102,10 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
   );
   const [invoiceNo, setInvoiceNo] = useState<string>(initialVoucher?.invoice?.invoiceNo ?? '');
   const [invoiceSeries, setInvoiceSeries] = useState<string>(
-    initialVoucher?.invoice?.invoiceSeries ?? '1C26TMA'
+    initialVoucher?.invoice?.invoiceSeries ?? defaultSeries
   );
   const [invoiceDate, setInvoiceDate] = useState<string>(
-    initialVoucher?.invoice?.invoiceDate ?? todayISO()
+    initialVoucher?.invoice?.invoiceDate ?? initialVoucher?.date ?? todayISO()
   );
   const [invoiceVatRate, setInvoiceVatRate] = useState<number>(
     initialVoucher?.invoice?.vatRate ?? 10
@@ -108,15 +122,43 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
       ? inventoryItems[0]?.salePrice ?? 0
       : inventoryItems[0]?.purchasePrice ?? 0
   );
-  const [quickVatRate, setQuickVatRate] = useState<number>(10);
+  const [quickVatRate, setQuickVatRate] = useState<number>(inventoryItems[0]?.vatRate ?? 10);
   const [quickPaymentAcc, setQuickPaymentAcc] = useState<string>(
     voucherType === 'SALE' ? '131' : '331'
   );
 
   const detailAccounts = useMemo(
-    () => accounts.filter((a) => a.isDetail || !accounts.some((o) => o.parentCode === a.code)),
+    () =>
+      accounts.filter(
+        (a) => !accounts.some((o) => o.code !== a.code && o.code.startsWith(a.code))
+      ),
     [accounts]
   );
+
+  const inventorySummary = useMemo(
+    () =>
+      computeInventorySummary(
+        inventoryItems,
+        vouchers.filter((v) => v.id !== initialVoucher?.id),
+        company?.costingMethod ?? 'BQGQ'
+      ),
+    [inventoryItems, vouchers, initialVoucher?.id, company?.costingMethod]
+  );
+
+  // Keyboard shortcuts: Esc to close, Ctrl+S to save
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (!isLocked) void handleSave();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const handleTypeChange = (next: VoucherType) => {
     setVoucherType(next);
@@ -136,6 +178,8 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
       if (item) {
         setQuickUnitPrice(next === 'SALE' ? item.salePrice : item.purchasePrice);
       }
+    } else if (!initialVoucher?.invoice) {
+      setHasInvoice(false);
     }
   };
 
@@ -153,6 +197,22 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
     if (!item || quickQty <= 0 || quickUnitPrice <= 0) {
       notify('Vui lòng chọn hàng hóa, số lượng > 0 và đơn giá > 0.', 'error');
       return;
+    }
+
+    const invRow = inventorySummary.find((r) => r.item.id === item.id);
+    const liveUnitCost =
+      invRow?.nextOutUnitCost ?? item.purchasePrice ?? Math.round(quickUnitPrice * 0.72);
+
+    if (
+      (voucherType === 'SALE' || voucherType === 'INVENTORY_OUT') &&
+      item.category !== 'SERVICE' &&
+      invRow &&
+      quickQty > invRow.closingQty
+    ) {
+      notify(
+        `Lưu ý: Tồn kho hiện tại của ${item.code} là ${invRow.closingQty} ${item.unit} (nhỏ hơn SL xuất ${quickQty}).`,
+        'info'
+      );
     }
 
     const goodsAmount = Math.round(quickQty * quickUnitPrice);
@@ -206,16 +266,15 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
         });
       }
       if (item.category !== 'SERVICE') {
-        const cogsUnit = item.purchasePrice || Math.round(quickUnitPrice * 0.72);
         generated.push({
           id: generateId('ln'),
-          description: `Giá vốn xuất kho ${quickQty} ${item.unit} ${item.name}`,
+          description: `Giá vốn xuất kho ${quickQty} ${item.unit} ${item.name} (${company?.costingMethod ?? 'BQGQ'}: ${formatVND(liveUnitCost)}/đv)`,
           debitAccount: item.cogsAccount || '632',
           creditAccount: item.accountCode || '1561',
-          amount: Math.round(quickQty * cogsUnit),
+          amount: Math.round(quickQty * liveUnitCost),
           inventoryItemId: item.id,
           quantity: quickQty,
-          unitPrice: cogsUnit,
+          unitPrice: liveUnitCost,
           warehouseCode: item.warehouseCode,
           inventoryDirection: 'OUT',
         });
@@ -226,13 +285,13 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
     } else if (voucherType === 'INVENTORY_OUT') {
       generated.push({
         id: generateId('ln'),
-        description: `Xuất kho ${quickQty} ${item.unit} ${item.name}`,
+        description: `Xuất kho ${quickQty} ${item.unit} ${item.name} (${company?.costingMethod ?? 'BQGQ'})`,
         debitAccount: '632',
         creditAccount: item.accountCode || '1561',
-        amount: Math.round(quickQty * (item.purchasePrice || quickUnitPrice)),
+        amount: Math.round(quickQty * liveUnitCost),
         inventoryItemId: item.id,
         quantity: quickQty,
-        unitPrice: item.purchasePrice || quickUnitPrice,
+        unitPrice: liveUnitCost,
         warehouseCode: item.warehouseCode,
         inventoryDirection: 'OUT',
       });
@@ -269,10 +328,26 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
     setLines((prev) => prev.filter((l) => l.id !== id));
   };
 
-  const totalAmount = lines.reduce((s, l) => s + (Number(l.amount) || 0), 0);
+  const totalAmount = lines.reduce((s, l) => s + (Number.isFinite(l.amount) ? l.amount : 0), 0);
+
+  const handlePrintSingleVoucher = () => {
+    document.body.classList.add('printing-voucher');
+    const cleanup = () => {
+      document.body.classList.remove('printing-voucher');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+    setTimeout(cleanup, 1500);
+  };
 
   const handleSave = async () => {
-    const validLines = lines.filter((l) => l.amount > 0);
+    if (isLocked) {
+      notify(`Chứng từ thuộc kỳ đã khóa sổ đến ${company?.lockedUntil}.`, 'error');
+      return;
+    }
+
+    const validLines = lines.filter((l) => Number.isFinite(l.amount) && l.amount > 0);
     if (!voucherNo.trim()) {
       notify('Vui lòng nhập Số chứng từ.', 'error');
       return;
@@ -292,32 +367,48 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
       }
     }
 
+    if (hasInvoice && !invoiceNo.trim()) {
+      notify('Bạn đã tích "Kèm Hóa đơn GTGT" nhưng chưa nhập Số hóa đơn (hoặc bỏ tích nếu không có HĐ).', 'error');
+      return;
+    }
+
     const partner = partners.find((p) => p.id === partnerId);
 
-    // Derive invoice goods & VAT amounts cleanly
+    // Derive invoice goods & VAT amounts accurately (excluding 133/3331/632, subtracting 521)
     let invoice: InvoiceMeta | undefined;
     if (hasInvoice && invoiceNo.trim()) {
       const vatLines = validLines.filter(
-        (l) => l.debitAccount.startsWith('133') || l.creditAccount.startsWith('3331')
-      );
-      const vatAmt = vatLines.reduce((s, l) => s + l.amount, 0);
-      const goodsLines = validLines.filter(
         (l) =>
-          !l.debitAccount.startsWith('133') &&
-          !l.creditAccount.startsWith('3331') &&
-          !l.debitAccount.startsWith('632')
+          l.debitAccount.startsWith('133') ||
+          l.creditAccount.startsWith('3331') ||
+          l.debitAccount.startsWith('3331')
       );
-      const goodsAmt = goodsLines.reduce((s, l) => s + l.amount, 0);
+      const vatAmt = vatLines.reduce(
+        (s, l) => s + (l.debitAccount.startsWith('3331') ? -l.amount : l.amount),
+        0
+      );
+      const goodsAmt = validLines.reduce((s, l) => {
+        if (
+          l.debitAccount.startsWith('133') ||
+          l.creditAccount.startsWith('3331') ||
+          l.debitAccount.startsWith('3331') ||
+          l.debitAccount.startsWith('632')
+        ) {
+          return s;
+        }
+        if (l.debitAccount.startsWith('521')) return s - l.amount;
+        return s + l.amount;
+      }, 0);
 
       invoice = {
         invoiceNo: invoiceNo.trim(),
-        invoiceSeries: invoiceSeries.trim() || '1C26TMA',
+        invoiceSeries: invoiceSeries.trim() || defaultSeries,
         invoiceDate: invoiceDate || date,
         taxCode: partner?.taxCode ?? '',
         partnerName: partner?.name ?? description,
         vatRate: invoiceVatRate,
-        goodsAmount: goodsAmt,
-        vatAmount: vatAmt,
+        goodsAmount: Math.max(0, Math.round(goodsAmt)),
+        vatAmount: Math.max(0, Math.round(vatAmt)),
         direction: invoiceDirection,
       };
     }
@@ -336,17 +427,20 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
           ? bankAccountId || undefined
           : undefined,
       status,
+      // Synchronize header partnerId cleanly so editing/clearing partner never desyncs partner debt
       lines: validLines.map((l) => ({
         ...l,
-        partnerId: l.partnerId || partnerId || undefined,
-        amount: Math.round(Number(l.amount) || 0),
+        partnerId: partnerId || undefined,
+        amount: Math.round(l.amount),
       })),
       invoice,
       createdAt: initialVoucher?.createdAt ?? new Date().toISOString(),
     };
 
-    await saveVoucher(voucher);
-    onClose();
+    const ok = await saveVoucher(voucher);
+    if (ok) {
+      onClose();
+    }
   };
 
   const isTradeType =
@@ -355,435 +449,570 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
     voucherType === 'INVENTORY_IN' ||
     voucherType === 'INVENTORY_OUT';
 
+  const currentPartner = partners.find((p) => p.id === partnerId);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-[1px]">
-      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-gray-200 bg-[#f8f9fb] px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <FileText className="h-5 w-5 text-[#2ca01c]" />
-            <div>
-              <h2 className="text-[15px] font-bold text-gray-900">
-                {isEditing ? `Chi tiết chứng từ ${voucherNo}` : 'Lập chứng từ kế toán mới'}
-              </h2>
-              <p className="text-[11.5px] text-gray-500">
-                Hạch toán ghi sổ kép chuẩn Thông tư 99/2025/TT-BTC
-              </p>
-            </div>
+    <>
+      {/* Dedicated Vietnamese Printable Voucher Slip */}
+      <div className="print-only-voucher p-6 text-black">
+        <div className="flex justify-between text-[11px]">
+          <div>
+            <div className="font-bold uppercase">{company?.name}</div>
+            <div>{company?.address}</div>
+            <div>MST: {company?.taxCode}</div>
           </div>
-          <div className="flex items-center gap-2">
-            {isEditing && (
-              <button
-                onClick={() => window.print()}
-                className="flex items-center gap-1 rounded border border-gray-300 bg-white px-2.5 py-1.5 text-[12px] font-medium text-gray-700 hover:bg-gray-50"
-              >
-                <Printer className="h-3.5 w-3.5" /> In chứng từ
-              </button>
-            )}
-            <button onClick={onClose} className="rounded-md p-1 text-gray-400 hover:bg-gray-200 hover:text-gray-700">
-              <X className="h-5 w-5" />
-            </button>
+          <div className="text-right">
+            <div className="font-bold">Chứng từ kế toán</div>
+            <div className="italic">(Theo Thông tư 99/2025/TT-BTC)</div>
+            <div>Số: <strong>{voucherNo}</strong></div>
           </div>
         </div>
+        <div className="my-4 text-center">
+          <h2 className="text-[16px] font-bold uppercase">{VOUCHER_META[voucherType].label}</h2>
+          <div className="text-[11.5px]">Ngày {formatDateVN(date)} (Ngày HT: {formatDateVN(postedDate)})</div>
+        </div>
+        <div className="mb-3 space-y-1 text-[12px]">
+          <div><strong>Đối tượng:</strong> {currentPartner?.name || '—'} {currentPartner?.taxCode ? `(MST: ${currentPartner.taxCode})` : ''}</div>
+          <div><strong>Diễn giải:</strong> {description}</div>
+        </div>
+        <table className="w-full border-collapse border border-gray-400 text-[11.5px]">
+          <thead>
+            <tr className="bg-gray-100">
+              <th className="border border-gray-400 px-2 py-1.5 text-center">STT</th>
+              <th className="border border-gray-400 px-2 py-1.5 text-left">Nội dung hạch toán</th>
+              <th className="border border-gray-400 px-2 py-1.5 text-center">TK Nợ</th>
+              <th className="border border-gray-400 px-2 py-1.5 text-center">TK Có</th>
+              <th className="border border-gray-400 px-2 py-1.5 text-right">Số tiền (VNĐ)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lines.filter((l) => l.amount > 0).map((l, idx) => (
+              <tr key={l.id}>
+                <td className="border border-gray-400 px-2 py-1 text-center">{idx + 1}</td>
+                <td className="border border-gray-400 px-2 py-1">{l.description || description}</td>
+                <td className="border border-gray-400 px-2 py-1 text-center font-mono">{l.debitAccount}</td>
+                <td className="border border-gray-400 px-2 py-1 text-center font-mono">{l.creditAccount}</td>
+                <td className="border border-gray-400 px-2 py-1 text-right num">{formatVND(l.amount)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="font-bold">
+              <td colSpan={4} className="border border-gray-400 px-2 py-1.5 text-right">Tổng cộng:</td>
+              <td className="border border-gray-400 px-2 py-1.5 text-right num">{formatVND(totalAmount)}</td>
+            </tr>
+          </tfoot>
+        </table>
+        <div className="print-signatures mt-8 grid grid-cols-3 gap-4 text-center text-[11.5px]">
+          <div>
+            <div className="font-bold">Người lập biểu</div>
+            <div className="italic text-gray-600">(Ký, họ tên)</div>
+            <div className="mt-12 font-semibold">{company?.preparer || '................'}</div>
+          </div>
+          <div>
+            <div className="font-bold">Kế toán trưởng</div>
+            <div className="italic text-gray-600">(Ký, họ tên)</div>
+            <div className="mt-12 font-semibold">{company?.chiefAccountant || '................'}</div>
+          </div>
+          <div>
+            <div className="font-bold">Giám đốc</div>
+            <div className="italic text-gray-600">(Ký, họ tên, đóng dấu)</div>
+            <div className="mt-12 font-semibold">{company?.director || '................'}</div>
+          </div>
+        </div>
+      </div>
 
-        {/* Body */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          {/* Row 1: General Info */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <label className="mb-1 block text-[12px] font-semibold text-gray-700">Loại chứng từ</label>
-              <select
-                value={voucherType}
-                onChange={(e) => handleTypeChange(e.target.value as VoucherType)}
-                className="w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-[13px] focus:border-[#2ca01c] focus:outline-none"
+      {/* Modal Overlay */}
+      <div className="voucher-modal-chrome fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-[1px]">
+        <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+          {/* Header */}
+          <div className="flex items-center justify-between border-b border-gray-200 bg-[#f8f9fb] px-5 py-3.5">
+            <div className="flex items-center gap-2.5">
+              <FileText className="h-5 w-5 text-[#2ca01c]" />
+              <div>
+                <h2 className="text-[15px] font-bold text-gray-900">
+                  {isEditing ? `Chi tiết chứng từ ${voucherNo}` : 'Lập chứng từ kế toán mới'}
+                </h2>
+                <p className="text-[11.5px] text-gray-500">
+                  Hạch toán ghi sổ kép chuẩn Thông tư 99/2025/TT-BTC • Phím tắt: Ctrl+S (Lưu), Esc (Đóng)
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePrintSingleVoucher}
+                className="flex items-center gap-1 rounded border border-gray-300 bg-white px-2.5 py-1.5 text-[12px] font-medium text-gray-700 hover:bg-gray-50"
               >
-                {Object.entries(VOUCHER_META).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v.label} ({v.prefix})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-[12px] font-semibold text-gray-700">Số chứng từ *</label>
-              <input
-                value={voucherNo}
-                onChange={(e) => setVoucherNo(e.target.value)}
-                className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 font-mono text-[13px] font-semibold focus:border-[#2ca01c] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[12px] font-semibold text-gray-700">Ngày chứng từ</label>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => {
-                  setDate(e.target.value);
-                  setPostedDate(e.target.value);
-                }}
-                className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-[13px] focus:border-[#2ca01c] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[12px] font-semibold text-gray-700">Ngày hạch toán</label>
-              <input
-                type="date"
-                value={postedDate}
-                onChange={(e) => setPostedDate(e.target.value)}
-                className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-[13px] focus:border-[#2ca01c] focus:outline-none"
-              />
+                <Printer className="h-3.5 w-3.5" /> In phiếu
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-md p-1 text-gray-400 hover:bg-gray-200 hover:text-gray-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-[12px] font-semibold text-gray-700">
-                Đối tượng (KH / NCC / Nhân viên)
-              </label>
-              <select
-                value={partnerId}
-                onChange={(e) => setPartnerId(e.target.value)}
-                className="w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-[13px] focus:border-[#2ca01c] focus:outline-none"
-              >
-                <option value="">-- Không chọn đối tượng --</option>
-                {partners.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    [{p.code}] {p.name}
-                  </option>
-                ))}
-              </select>
+          {isLocked && (
+            <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50 px-5 py-2.5 text-[12.5px] font-semibold text-rose-800">
+              <Lock className="h-4 w-4 shrink-0" />
+              Chứng từ thuộc kỳ đã khóa sổ đến hết ngày {company?.lockedUntil}. Mở khóa tại phân hệ Tổng hợp nếu cần chỉnh sửa.
             </div>
+          )}
 
-            {(voucherType === 'BANK_RECEIPT' || voucherType === 'BANK_PAYMENT') && (
+          {/* Body */}
+          <div className="flex-1 space-y-4 overflow-y-auto p-5">
+            {/* Row 1: General Info */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div>
-                <label className="mb-1 block text-[12px] font-semibold text-gray-700">
-                  Tài khoản ngân hàng (TK 112)
-                </label>
+                <label className="mb-1 block text-[12px] font-semibold text-gray-700">Loại chứng từ</label>
                 <select
-                  value={bankAccountId}
-                  onChange={(e) => setBankAccountId(e.target.value)}
-                  className="w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-[13px] focus:border-[#2ca01c] focus:outline-none"
+                  disabled={isLocked}
+                  value={voucherType}
+                  onChange={(e) => handleTypeChange(e.target.value as VoucherType)}
+                  className="w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-[13px] disabled:bg-gray-100"
                 >
-                  {bankAccounts.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.accountNumber} — {b.bankName}
+                  {Object.entries(VOUCHER_META).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v.label} ({v.prefix})
                     </option>
                   ))}
                 </select>
               </div>
-            )}
-
-            <div className={voucherType === 'BANK_RECEIPT' || voucherType === 'BANK_PAYMENT' ? '' : 'lg:col-span-2'}>
-              <label className="mb-1 block text-[12px] font-semibold text-gray-700">Diễn giải chung</label>
-              <input
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="VD: Thu tiền bán hàng, Chi thanh toán điện nước..."
-                className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-[13px] focus:border-[#2ca01c] focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Quick Trade Generator for Purchase / Sale / Inventory */}
-          {isTradeType && inventoryItems.length > 0 && (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3.5">
-              <div className="mb-2 flex items-center gap-1.5 text-[12.5px] font-bold text-emerald-800">
-                <Sparkles className="h-4 w-4 text-[#2ca01c]" />
-                Trợ lý sinh bút toán tự động ({VOUCHER_META[voucherType].label} — tự tách VAT & Giá vốn 632/1561)
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold text-gray-700">Số chứng từ *</label>
+                <input
+                  disabled={isLocked}
+                  value={voucherNo}
+                  onChange={(e) => setVoucherNo(e.target.value)}
+                  className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 font-mono text-[13px] font-semibold disabled:bg-gray-100"
+                />
               </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-6">
-                <div className="sm:col-span-2">
-                  <label className="mb-0.5 block text-[11px] font-medium text-gray-600">Hàng hóa / Dịch vụ</label>
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold text-gray-700">Ngày chứng từ</label>
+                <input
+                  disabled={isLocked}
+                  type="date"
+                  value={date}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    if (!isEditing && postedDate === date) setPostedDate(nextDate);
+                    if (!isEditing && invoiceDate === date) setInvoiceDate(nextDate);
+                    setDate(nextDate);
+                  }}
+                  className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-[13px] disabled:bg-gray-100"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold text-gray-700">Ngày hạch toán</label>
+                <input
+                  disabled={isLocked}
+                  type="date"
+                  value={postedDate}
+                  onChange={(e) => setPostedDate(e.target.value)}
+                  className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-[13px] disabled:bg-gray-100"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold text-gray-700">
+                  Đối tượng (KH / NCC / Nhân viên)
+                </label>
+                <select
+                  disabled={isLocked}
+                  value={partnerId}
+                  onChange={(e) => setPartnerId(e.target.value)}
+                  className="w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-[13px] disabled:bg-gray-100"
+                >
+                  <option value="">-- Không chọn đối tượng --</option>
+                  {partners.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      [{p.code}] {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {(voucherType === 'BANK_RECEIPT' || voucherType === 'BANK_PAYMENT') && (
+                <div>
+                  <label className="mb-1 block text-[12px] font-semibold text-gray-700">
+                    Tài khoản ngân hàng (TK 112)
+                  </label>
                   <select
-                    value={quickItemId}
-                    onChange={(e) => handleQuickItemChange(e.target.value)}
-                    className="w-full rounded border border-emerald-300 bg-white px-2 py-1.5 text-[12.5px]"
+                    disabled={isLocked}
+                    value={bankAccountId}
+                    onChange={(e) => setBankAccountId(e.target.value)}
+                    className="w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-[13px] disabled:bg-gray-100"
                   >
-                    {inventoryItems.map((it) => (
-                      <option key={it.id} value={it.id}>
-                        [{it.code}] {it.name}
+                    {bankAccounts.length === 0 && (
+                      <option value="">(Chưa khai báo TK ngân hàng trong Danh mục)</option>
+                    )}
+                    {bankAccounts.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.accountNumber} — {b.bankName}
                       </option>
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label className="mb-0.5 block text-[11px] font-medium text-gray-600">Số lượng</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={quickQty}
-                    onChange={(e) => setQuickQty(Number(e.target.value))}
-                    className="w-full rounded border border-emerald-300 bg-white px-2 py-1.5 text-right text-[12.5px] num"
-                  />
+              )}
+
+              <div
+                className={
+                  voucherType === 'BANK_RECEIPT' || voucherType === 'BANK_PAYMENT'
+                    ? ''
+                    : 'lg:col-span-2'
+                }
+              >
+                <label className="mb-1 block text-[12px] font-semibold text-gray-700">Diễn giải chung</label>
+                <input
+                  disabled={isLocked}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="VD: Thu tiền bán hàng, Chi thanh toán điện nước..."
+                  className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-[13px] disabled:bg-gray-100"
+                />
+              </div>
+            </div>
+
+            {/* Quick Trade Generator */}
+            {!isLocked && isTradeType && inventoryItems.length > 0 && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3.5">
+                <div className="mb-2 flex items-center gap-1.5 text-[12.5px] font-bold text-emerald-800">
+                  <Sparkles className="h-4 w-4 text-[#2ca01c]" />
+                  Trợ lý sinh bút toán tự động ({VOUCHER_META[voucherType].label} — tự tính giá vốn{' '}
+                  {company?.costingMethod === 'FIFO' ? 'FIFO' : 'Bình quân GQ'} & tách VAT)
                 </div>
-                <div>
-                  <label className="mb-0.5 block text-[11px] font-medium text-gray-600">Đơn giá (chưa VAT)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={100000}
-                    value={quickUnitPrice}
-                    onChange={(e) => setQuickUnitPrice(Number(e.target.value))}
-                    className="w-full rounded border border-emerald-300 bg-white px-2 py-1.5 text-right text-[12.5px] num"
-                  />
-                </div>
-                <div>
-                  <label className="mb-0.5 block text-[11px] font-medium text-gray-600">VAT % / Thanh toán</label>
-                  <div className="flex gap-1">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-6">
+                  <div className="sm:col-span-2">
+                    <label className="mb-0.5 block text-[11px] font-medium text-gray-600">
+                      Hàng hóa / Dịch vụ
+                    </label>
                     <select
-                      value={quickVatRate}
-                      onChange={(e) => setQuickVatRate(Number(e.target.value))}
-                      className="w-1/2 rounded border border-emerald-300 bg-white px-1.5 py-1.5 text-[12px]"
+                      value={quickItemId}
+                      onChange={(e) => handleQuickItemChange(e.target.value)}
+                      className="w-full rounded border border-emerald-300 bg-white px-2 py-1.5 text-[12.5px]"
+                    >
+                      {inventoryItems.map((it) => {
+                        const s = inventorySummary.find((r) => r.item.id === it.id);
+                        return (
+                          <option key={it.id} value={it.id}>
+                            [{it.code}] {it.name}
+                            {s ? ` (Tồn: ${s.closingQty})` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[11px] font-medium text-gray-600">Số lượng</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={quickQty}
+                      onChange={(e) => setQuickQty(parseSafeNonNegativeNumber(e.target.value, 1))}
+                      className="w-full rounded border border-emerald-300 bg-white px-2 py-1.5 text-right text-[12.5px] num"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[11px] font-medium text-gray-600">
+                      Đơn giá (chưa VAT)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={100000}
+                      value={quickUnitPrice}
+                      onChange={(e) => setQuickUnitPrice(parseSafeNonNegativeNumber(e.target.value, 0))}
+                      className="w-full rounded border border-emerald-300 bg-white px-2 py-1.5 text-right text-[12.5px] num"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[11px] font-medium text-gray-600">
+                      VAT % / Thanh toán
+                    </label>
+                    <div className="flex gap-1">
+                      <select
+                        value={quickVatRate}
+                        onChange={(e) => setQuickVatRate(Number(e.target.value))}
+                        className="w-1/2 rounded border border-emerald-300 bg-white px-1.5 py-1.5 text-[12px]"
+                      >
+                        <option value={0}>0%</option>
+                        <option value={5}>5%</option>
+                        <option value={8}>8%</option>
+                        <option value={10}>10%</option>
+                      </select>
+                      <select
+                        value={quickPaymentAcc}
+                        onChange={(e) => setQuickPaymentAcc(e.target.value)}
+                        className="w-1/2 rounded border border-emerald-300 bg-white px-1 py-1.5 text-[12px]"
+                      >
+                        {voucherType === 'SALE' ? (
+                          <>
+                            <option value="131">Chưa thu (131)</option>
+                            <option value="1121">CK (1121)</option>
+                            <option value="1111">TM (1111)</option>
+                          </>
+                        ) : (
+                          <>
+                            <option value="331">Chưa trả (331)</option>
+                            <option value="1121">CK (1121)</option>
+                            <option value="1111">TM (1111)</option>
+                          </>
+                        )}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      onClick={handleGenerateTradeLines}
+                      className="flex w-full items-center justify-center gap-1 rounded bg-[#2ca01c] px-2.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#248a16]"
+                    >
+                      <Calculator className="h-3.5 w-3.5" /> Sinh định khoản
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Accounting Lines Grid */}
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="text-[13px] font-bold text-gray-800">Chi tiết hạch toán Nợ / Có</h3>
+                {!isLocked && (
+                  <button
+                    type="button"
+                    onClick={addLine}
+                    className="flex items-center gap-1 rounded border border-[#2ca01c] px-2.5 py-1 text-[12px] font-semibold text-[#2ca01c] hover:bg-emerald-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Thêm dòng
+                  </button>
+                )}
+              </div>
+              <div className="overflow-x-auto rounded-lg border border-gray-200">
+                <table className="w-full border-collapse text-left text-[12.5px]">
+                  <thead className="bg-gray-100 text-[11.5px] font-semibold uppercase text-gray-600">
+                    <tr>
+                      <th className="w-8 px-2 py-2 text-center">#</th>
+                      <th className="px-2.5 py-2">Diễn giải chi tiết</th>
+                      <th className="w-48 px-2.5 py-2">TK Nợ</th>
+                      <th className="w-48 px-2.5 py-2">TK Có</th>
+                      <th className="w-40 px-2.5 py-2 text-right">Số tiền (VNĐ)</th>
+                      <th className="w-10 px-2 py-2"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {lines.map((line, idx) => (
+                      <tr key={line.id} className="hover:bg-gray-50">
+                        <td className="px-2 py-1.5 text-center text-gray-400">{idx + 1}</td>
+                        <td className="px-2 py-1.5">
+                          <input
+                            disabled={isLocked}
+                            value={line.description}
+                            onChange={(e) => updateLine(line.id, { description: e.target.value })}
+                            placeholder="Nội dung định khoản..."
+                            className="w-full rounded border border-gray-200 px-2 py-1 text-[12.5px] disabled:bg-gray-100"
+                          />
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <select
+                            disabled={isLocked}
+                            value={line.debitAccount}
+                            onChange={(e) => updateLine(line.id, { debitAccount: e.target.value })}
+                            className="w-full rounded border border-gray-200 bg-white px-2 py-1 font-mono text-[12px] disabled:bg-gray-100"
+                          >
+                            {detailAccounts.map((a) => (
+                              <option key={a.code} value={a.code}>
+                                {a.code} - {a.name}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <select
+                            disabled={isLocked}
+                            value={line.creditAccount}
+                            onChange={(e) => updateLine(line.id, { creditAccount: e.target.value })}
+                            className="w-full rounded border border-gray-200 bg-white px-2 py-1 font-mono text-[12px] disabled:bg-gray-100"
+                          >
+                            {detailAccounts.map((a) => (
+                              <option key={a.code} value={a.code}>
+                                {a.code} - {a.name}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <input
+                            disabled={isLocked}
+                            type="number"
+                            min={0}
+                            value={line.amount || ''}
+                            onChange={(e) =>
+                              updateLine(line.id, {
+                                amount: parseSafeNonNegativeNumber(e.target.value, 0),
+                              })
+                            }
+                            className="w-full rounded border border-gray-200 px-2 py-1 text-right font-semibold text-gray-900 num disabled:bg-gray-100"
+                          />
+                        </td>
+                        <td className="px-2 py-1.5 text-center">
+                          {!isLocked && (
+                            <button
+                              type="button"
+                              onClick={() => removeLine(line.id)}
+                              disabled={lines.length <= 1}
+                              className="rounded p-1 text-gray-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="bg-gray-50 font-bold text-gray-900">
+                    <tr>
+                      <td colSpan={4} className="px-3 py-2 text-right">
+                        Tổng cộng phát sinh:
+                      </td>
+                      <td className="px-2.5 py-2 text-right text-[14px] text-[#2ca01c] num">
+                        {formatVND(totalAmount)} ₫
+                      </td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+
+            {/* Optional VAT Invoice Metadata */}
+            <div className="rounded-lg border border-gray-200 bg-gray-50/70 p-3">
+              <label className="flex cursor-pointer items-center gap-2 text-[12.5px] font-semibold text-gray-800">
+                <input
+                  disabled={isLocked}
+                  type="checkbox"
+                  checked={hasInvoice}
+                  onChange={(e) => setHasInvoice(e.target.checked)}
+                  className="h-4 w-4 rounded accent-[#2ca01c]"
+                />
+                Kèm Hóa đơn GTGT (tự động lên Bảng kê thuế GTGT & Tờ khai 01/GTGT)
+              </label>
+              {hasInvoice && (
+                <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-5">
+                  <div>
+                    <label className="mb-0.5 block text-[11px] font-medium text-gray-600">Loại bảng kê</label>
+                    <select
+                      disabled={isLocked}
+                      value={invoiceDirection}
+                      onChange={(e) => setInvoiceDirection(e.target.value as 'IN' | 'OUT')}
+                      className="w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-[12.5px]"
+                    >
+                      <option value="IN">Hóa đơn mua vào</option>
+                      <option value="OUT">Hóa đơn bán ra</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[11px] font-medium text-gray-600">Ký hiệu HĐ</label>
+                    <input
+                      disabled={isLocked}
+                      value={invoiceSeries}
+                      onChange={(e) => setInvoiceSeries(e.target.value)}
+                      placeholder={defaultSeries}
+                      className="w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-[12.5px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[11px] font-medium text-gray-600">Số hóa đơn *</label>
+                    <input
+                      disabled={isLocked}
+                      value={invoiceNo}
+                      onChange={(e) => setInvoiceNo(e.target.value)}
+                      placeholder="00000123"
+                      className="w-full rounded border border-gray-300 bg-white px-2 py-1.5 font-mono text-[12.5px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[11px] font-medium text-gray-600">Ngày hóa đơn</label>
+                    <input
+                      disabled={isLocked}
+                      type="date"
+                      value={invoiceDate}
+                      onChange={(e) => setInvoiceDate(e.target.value)}
+                      className="w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-[12.5px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[11px] font-medium text-gray-600">Thuế suất GTGT</label>
+                    <select
+                      disabled={isLocked}
+                      value={invoiceVatRate}
+                      onChange={(e) => setInvoiceVatRate(Number(e.target.value))}
+                      className="w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-[12.5px]"
                     >
                       <option value={0}>0%</option>
                       <option value={5}>5%</option>
                       <option value={8}>8%</option>
                       <option value={10}>10%</option>
                     </select>
-                    <select
-                      value={quickPaymentAcc}
-                      onChange={(e) => setQuickPaymentAcc(e.target.value)}
-                      className="w-1/2 rounded border border-emerald-300 bg-white px-1 py-1.5 text-[12px]"
-                    >
-                      {voucherType === 'SALE' ? (
-                        <>
-                          <option value="131">Chưa thu (131)</option>
-                          <option value="1121">CK (1121)</option>
-                          <option value="1111">TM (1111)</option>
-                        </>
-                      ) : (
-                        <>
-                          <option value="331">Chưa trả (331)</option>
-                          <option value="1121">CK (1121)</option>
-                          <option value="1111">TM (1111)</option>
-                        </>
-                      )}
-                    </select>
                   </div>
                 </div>
-                <div className="flex items-end">
-                  <button
-                    type="button"
-                    onClick={handleGenerateTradeLines}
-                    className="flex w-full items-center justify-center gap-1 rounded bg-[#2ca01c] px-2.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#248a16]"
-                  >
-                    <Calculator className="h-3.5 w-3.5" /> Sinh định khoản
-                  </button>
-                </div>
-              </div>
+              )}
             </div>
-          )}
+          </div>
 
-          {/* Accounting Lines Grid */}
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-[13px] font-bold text-gray-800">Chi tiết hạch toán Nợ / Có</h3>
+          {/* Footer */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 bg-[#f8f9fb] px-5 py-3">
+            <div className="flex items-center gap-3 text-[12.5px]">
+              <span className="font-medium text-gray-600">Trạng thái:</span>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  disabled={isLocked}
+                  type="radio"
+                  checked={status === 'POSTED'}
+                  onChange={() => setStatus('POSTED')}
+                  className="accent-[#2ca01c]"
+                />
+                <span className="font-medium text-emerald-700">Ghi sổ ngay</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  disabled={isLocked}
+                  type="radio"
+                  checked={status === 'DRAFT'}
+                  onChange={() => setStatus('DRAFT')}
+                  className="accent-amber-600"
+                />
+                <span className="text-gray-600">Lưu nháp (Chưa ghi sổ)</span>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={addLine}
-                className="flex items-center gap-1 rounded border border-[#2ca01c] px-2.5 py-1 text-[12px] font-semibold text-[#2ca01c] hover:bg-emerald-50"
+                onClick={onClose}
+                className="rounded-md border border-gray-300 bg-white px-4 py-1.5 text-[13px] font-medium text-gray-700 hover:bg-gray-50"
               >
-                <Plus className="h-3.5 w-3.5" /> Thêm dòng
+                Đóng
               </button>
+              {!isLocked && (
+                <button
+                  type="button"
+                  onClick={() => void handleSave()}
+                  className="rounded-md bg-[#2ca01c] px-5 py-1.5 text-[13px] font-semibold text-white shadow-xs hover:bg-[#248a16]"
+                >
+                  Cất & Ghi sổ
+                </button>
+              )}
             </div>
-            <div className="overflow-x-auto rounded-lg border border-gray-200">
-              <table className="w-full border-collapse text-left text-[12.5px]">
-                <thead className="bg-gray-100 text-[11.5px] font-semibold uppercase text-gray-600">
-                  <tr>
-                    <th className="w-8 px-2 py-2 text-center">#</th>
-                    <th className="px-2.5 py-2">Diễn giải chi tiết</th>
-                    <th className="w-48 px-2.5 py-2">TK Nợ</th>
-                    <th className="w-48 px-2.5 py-2">TK Có</th>
-                    <th className="w-40 px-2.5 py-2 text-right">Số tiền (VNĐ)</th>
-                    <th className="w-10 px-2 py-2"></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-200">
-                  {lines.map((line, idx) => (
-                    <tr key={line.id} className="hover:bg-gray-50">
-                      <td className="px-2 py-1.5 text-center text-gray-400">{idx + 1}</td>
-                      <td className="px-2 py-1.5">
-                        <input
-                          value={line.description}
-                          onChange={(e) => updateLine(line.id, { description: e.target.value })}
-                          placeholder="Nội dung định khoản..."
-                          className="w-full rounded border border-gray-200 px-2 py-1 text-[12.5px] focus:border-[#2ca01c] focus:outline-none"
-                        />
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <select
-                          value={line.debitAccount}
-                          onChange={(e) => updateLine(line.id, { debitAccount: e.target.value })}
-                          className="w-full rounded border border-gray-200 bg-white px-2 py-1 font-mono text-[12px] focus:border-[#2ca01c] focus:outline-none"
-                        >
-                          {detailAccounts.map((a) => (
-                            <option key={a.code} value={a.code}>
-                              {a.code} - {a.name}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <select
-                          value={line.creditAccount}
-                          onChange={(e) => updateLine(line.id, { creditAccount: e.target.value })}
-                          className="w-full rounded border border-gray-200 bg-white px-2 py-1 font-mono text-[12px] focus:border-[#2ca01c] focus:outline-none"
-                        >
-                          {detailAccounts.map((a) => (
-                            <option key={a.code} value={a.code}>
-                              {a.code} - {a.name}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <input
-                          type="number"
-                          min={0}
-                          value={line.amount || ''}
-                          onChange={(e) => updateLine(line.id, { amount: Number(e.target.value) })}
-                          className="w-full rounded border border-gray-200 px-2 py-1 text-right font-semibold text-gray-900 num focus:border-[#2ca01c] focus:outline-none"
-                        />
-                      </td>
-                      <td className="px-2 py-1.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => removeLine(line.id)}
-                          disabled={lines.length <= 1}
-                          className="rounded p-1 text-gray-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot className="bg-gray-50 font-bold text-gray-900">
-                  <tr>
-                    <td colSpan={4} className="px-3 py-2 text-right">
-                      Tổng cộng phát sinh:
-                    </td>
-                    <td className="px-2.5 py-2 text-right text-[14px] text-[#2ca01c] num">
-                      {formatVND(totalAmount)} ₫
-                    </td>
-                    <td></td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
-
-          {/* Optional VAT Invoice Metadata */}
-          <div className="rounded-lg border border-gray-200 bg-gray-50/70 p-3">
-            <label className="flex cursor-pointer items-center gap-2 text-[12.5px] font-semibold text-gray-800">
-              <input
-                type="checkbox"
-                checked={hasInvoice}
-                onChange={(e) => setHasInvoice(e.target.checked)}
-                className="h-4 w-4 rounded accent-[#2ca01c]"
-              />
-              Kèm Hóa đơn GTGT (tự động lên Bảng kê thuế GTGT & Tờ khai 01/GTGT)
-            </label>
-            {hasInvoice && (
-              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-5">
-                <div>
-                  <label className="mb-0.5 block text-[11px] font-medium text-gray-600">Loại bảng kê</label>
-                  <select
-                    value={invoiceDirection}
-                    onChange={(e) => setInvoiceDirection(e.target.value as 'IN' | 'OUT')}
-                    className="w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-[12.5px]"
-                  >
-                    <option value="IN">Hóa đơn mua vào</option>
-                    <option value="OUT">Hóa đơn bán ra</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-0.5 block text-[11px] font-medium text-gray-600">Ký hiệu HĐ</label>
-                  <input
-                    value={invoiceSeries}
-                    onChange={(e) => setInvoiceSeries(e.target.value)}
-                    placeholder="1C26TMA"
-                    className="w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-[12.5px]"
-                  />
-                </div>
-                <div>
-                  <label className="mb-0.5 block text-[11px] font-medium text-gray-600">Số hóa đơn</label>
-                  <input
-                    value={invoiceNo}
-                    onChange={(e) => setInvoiceNo(e.target.value)}
-                    placeholder="00000123"
-                    className="w-full rounded border border-gray-300 bg-white px-2 py-1.5 font-mono text-[12.5px]"
-                  />
-                </div>
-                <div>
-                  <label className="mb-0.5 block text-[11px] font-medium text-gray-600">Ngày hóa đơn</label>
-                  <input
-                    type="date"
-                    value={invoiceDate}
-                    onChange={(e) => setInvoiceDate(e.target.value)}
-                    className="w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-[12.5px]"
-                  />
-                </div>
-                <div>
-                  <label className="mb-0.5 block text-[11px] font-medium text-gray-600">Thuế suất GTGT</label>
-                  <select
-                    value={invoiceVatRate}
-                    onChange={(e) => setInvoiceVatRate(Number(e.target.value))}
-                    className="w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-[12.5px]"
-                  >
-                    <option value={0}>0%</option>
-                    <option value={5}>5%</option>
-                    <option value={8}>8%</option>
-                    <option value={10}>10%</option>
-                  </select>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 bg-[#f8f9fb] px-5 py-3">
-          <div className="flex items-center gap-3 text-[12.5px]">
-            <span className="font-medium text-gray-600">Trạng thái:</span>
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <input
-                type="radio"
-                checked={status === 'POSTED'}
-                onChange={() => setStatus('POSTED')}
-                className="accent-[#2ca01c]"
-              />
-              <span className="font-medium text-emerald-700">Ghi sổ ngay</span>
-            </label>
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <input
-                type="radio"
-                checked={status === 'DRAFT'}
-                onChange={() => setStatus('DRAFT')}
-                className="accent-amber-600"
-              />
-              <span className="text-gray-600">Lưu nháp (Chưa ghi sổ)</span>
-            </label>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-md border border-gray-300 bg-white px-4 py-1.5 text-[13px] font-medium text-gray-700 hover:bg-gray-50"
-            >
-              Hủy
-            </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              className="rounded-md bg-[#2ca01c] px-5 py-1.5 text-[13px] font-semibold text-white shadow-xs hover:bg-[#248a16]"
-            >
-              Cất & Ghi sổ
-            </button>
           </div>
         </div>
       </div>
-    </div>
+    </>
   );
 };

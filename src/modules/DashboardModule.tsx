@@ -19,6 +19,7 @@ import {
   YAxis,
   Tooltip,
   ResponsiveContainer,
+  ReferenceLine,
   PieChart,
   Pie,
   Cell,
@@ -45,11 +46,14 @@ export const DashboardModule: React.FC<DashboardProps> = ({
   onCreateVoucher,
   onEditVoucher,
 }) => {
-  const { accounts, vouchers, exerciseAttempts } = useAccounting();
+  const { accounts, partners, vouchers, exerciseAttempts } = useAccounting();
 
   const tb = useMemo(() => computeTrialBalance(accounts, vouchers), [accounts, vouchers]);
   const b02 = useMemo(() => computeIncomeStatementB02(accounts, vouchers), [accounts, vouchers]);
-  const b01 = useMemo(() => computeBalanceSheetB01(accounts, vouchers), [accounts, vouchers]);
+  const b01 = useMemo(
+    () => computeBalanceSheetB01(accounts, vouchers, undefined, partners),
+    [accounts, vouchers, partners]
+  );
 
   const byCode = useMemo(() => new Map(tb.rows.map((r) => [r.code, r])), [tb]);
   const cash111 = (byCode.get('111')?.closingDebit ?? 0) - (byCode.get('111')?.closingCredit ?? 0);
@@ -225,7 +229,7 @@ export const DashboardModule: React.FC<DashboardProps> = ({
 
       {/* Charts */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-[#e0e3e8] bg-white p-4 shadow-xs">
+        <div className="min-w-0 rounded-xl border border-[#e0e3e8] bg-white p-4 shadow-xs">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="text-[14px] font-bold text-gray-800">
               Kết quả kinh doanh (Triệu VNĐ)
@@ -237,23 +241,24 @@ export const DashboardModule: React.FC<DashboardProps> = ({
               Xem B02-DN →
             </button>
           </div>
-          <div className="h-60">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-60 min-w-0">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={220}>
               <BarChart data={pnlChartData} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
                 <XAxis dataKey="name" tick={{ fontSize: 12 }} />
                 <YAxis tick={{ fontSize: 11 }} />
+                <ReferenceLine y={0} stroke="#cbd5e1" />
                 <Tooltip formatter={(val: number) => `${val.toLocaleString('vi-VN')} triệu ₫`} />
                 <Bar dataKey="value" radius={[6, 6, 0, 0]} maxBarSize={64}>
                   <Cell fill="#0075c0" />
                   <Cell fill="#ef4444" />
-                  <Cell fill="#2ca01c" />
+                  <Cell fill={b02.netProfit >= 0 ? '#2ca01c' : '#e11d48'} />
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#e0e3e8] bg-white p-4 shadow-xs">
+        <div className="min-w-0 rounded-xl border border-[#e0e3e8] bg-white p-4 shadow-xs">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="text-[14px] font-bold text-gray-800">
               Cơ cấu Tiền & Tiền gửi (Chuẩn TT99: 111 / 112 / 128)
@@ -265,27 +270,33 @@ export const DashboardModule: React.FC<DashboardProps> = ({
               Xem B03-DN →
             </button>
           </div>
-          <div className="h-60">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={cashPieData}
-                  dataKey="value"
-                  nameKey="name"
-                  cx="50%"
-                  cy="45%"
-                  innerRadius={52}
-                  outerRadius={82}
-                  paddingAngle={3}
-                >
-                  {cashPieData.map((_, idx) => (
-                    <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
-                  ))}
-                </Pie>
-                <Tooltip formatter={(val: number) => `${formatVND(val)} ₫`} />
-                <Legend wrapperStyle={{ fontSize: '12px' }} />
-              </PieChart>
-            </ResponsiveContainer>
+          <div className="h-60 min-w-0">
+            {cashPieData.length === 0 ? (
+              <div className="flex h-full items-center justify-center text-[13px] text-gray-400">
+                Chưa có số dư tiền mặt hoặc tiền gửi ngân hàng
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={220}>
+                <PieChart>
+                  <Pie
+                    data={cashPieData}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="45%"
+                    innerRadius={52}
+                    outerRadius={82}
+                    paddingAngle={3}
+                  >
+                    {cashPieData.map((d, idx) => (
+                      <Cell key={d.name} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip formatter={(val: number) => `${formatVND(val)} ₫`} />
+                  <Legend wrapperStyle={{ fontSize: '12px' }} />
+                </PieChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
       </div>

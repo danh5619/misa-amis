@@ -1,21 +1,44 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Users, Plus, CheckCircle2, Send, Trash2 } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
-import { formatVND } from '../utils/format';
+import { buildPayrollRow } from '../engine/accountingEngine';
+import { formatVND, parseSafeNonNegativeNumber } from '../utils/format';
 
 export const PayrollModule: React.FC = () => {
-  const { payrollSheets, generatePayrollSheet, postPayrollSheet, deletePayrollSheet } =
-    useAccounting();
+  const {
+    partners,
+    payrollSheets,
+    generatePayrollSheet,
+    updatePayrollSheetRows,
+    postPayrollSheet,
+    deletePayrollSheet,
+  } = useAccounting();
   const [newMonth, setNewMonth] = useState('2026-02');
   const [selectedId, setSelectedId] = useState<string>(payrollSheets[0]?.id ?? '');
   const [payImmediately, setPayImmediately] = useState(true);
+
+  useEffect(() => {
+    if (!payrollSheets.some((s) => s.id === selectedId)) {
+      setSelectedId(payrollSheets[0]?.id ?? '');
+    }
+  }, [payrollSheets, selectedId]);
 
   const activeSheet =
     payrollSheets.find((s) => s.id === selectedId) ?? payrollSheets[0] ?? null;
 
   const handleCreate = async () => {
     const created = await generatePayrollSheet(newMonth);
-    setSelectedId(created.id);
+    if (created) setSelectedId(created.id);
+  };
+
+  const handleWorkDaysChange = async (employeeId: string, nextDays: number) => {
+    if (!activeSheet || activeSheet.posted) return;
+    const emp = partners.find((p) => p.id === employeeId);
+    if (!emp) return;
+    const nextRows = activeSheet.rows.map((r) =>
+      r.employeeId === employeeId ? buildPayrollRow(emp, nextDays, r.standardDays) : r
+    );
+    await updatePayrollSheetRows({ ...activeSheet, rows: nextRows });
   };
 
   const totals = activeSheet
@@ -43,7 +66,7 @@ export const PayrollModule: React.FC = () => {
               Phân hệ Tiền lương, Bảo hiểm (BHXH/BHYT/BHTN) & Thuế TNCN
             </h2>
             <p className="text-[12px] text-gray-500">
-              Tự động tính trích bảo hiểm (NLĐ 10,5% • DN 23,5%), thuế TNCN lũy tiến 7 bậc và hạch toán vào TK 334, 338, 3335
+              Tự động áp trần đóng BHXH (46,8tr), phân bổ chi phí BH theo bộ phận (6411/6421), chỉnh ngày công trực tiếp & tính thuế TNCN 7 bậc
             </p>
           </div>
         </div>
@@ -99,7 +122,7 @@ export const PayrollModule: React.FC = () => {
               <div className="mt-1 text-[16px] font-bold text-gray-900 num">{formatVND(totals.gross)} ₫</div>
             </div>
             <div className="rounded-lg border border-gray-200 bg-white p-3">
-              <div className="text-[11px] text-gray-500">BH DN đóng (23.5% vào CP)</div>
+              <div className="text-[11px] text-gray-500">BH DN đóng (23.5% vào 6411/6421)</div>
               <div className="mt-1 text-[16px] font-bold text-indigo-700 num">{formatVND(totals.coIns)} ₫</div>
             </div>
             <div className="rounded-lg border border-gray-200 bg-white p-3">
@@ -120,6 +143,11 @@ export const PayrollModule: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2.5">
             <div className="text-[13px] font-bold text-gray-800">
               Bảng thanh toán tiền lương tháng {activeSheet.month} ({activeSheet.rows.length} nhân viên)
+              {!activeSheet.posted && (
+                <span className="ml-2 text-[11.5px] font-normal text-gray-500">
+                  (Có thể chỉnh trực tiếp số ngày công trước khi hạch toán)
+                </span>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-3">
               {!activeSheet.posted ? (
@@ -140,7 +168,11 @@ export const PayrollModule: React.FC = () => {
                     <Send className="h-3.5 w-3.5" /> Hạch toán lương vào Sổ cái
                   </button>
                   <button
-                    onClick={() => void deletePayrollSheet(activeSheet.id)}
+                    onClick={() => {
+                      if (window.confirm(`Xóa bảng lương tháng ${activeSheet.month}?`)) {
+                        void deletePayrollSheet(activeSheet.id);
+                      }
+                    }}
                     className="rounded p-1.5 text-rose-500 hover:bg-rose-50"
                     title="Xóa bảng lương nháp"
                   >
@@ -184,7 +216,26 @@ export const PayrollModule: React.FC = () => {
                       </span>
                     </td>
                     <td className="px-3 py-2 text-center num">
-                      {r.workDays}/{r.standardDays}
+                      {activeSheet.posted ? (
+                        `${r.workDays}/${r.standardDays}`
+                      ) : (
+                        <div className="inline-flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={0}
+                            max={31}
+                            value={r.workDays}
+                            onChange={(e) =>
+                              void handleWorkDaysChange(
+                                r.employeeId,
+                                parseSafeNonNegativeNumber(e.target.value, 0)
+                              )
+                            }
+                            className="w-12 rounded border border-gray-300 px-1.5 py-0.5 text-center text-[12px]"
+                          />
+                          <span className="text-gray-400">/{r.standardDays}</span>
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-2 text-right font-semibold num">{formatVND(r.grossSalary)}</td>
                     <td className="px-3 py-2 text-right text-amber-700 num">

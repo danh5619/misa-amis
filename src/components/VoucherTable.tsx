@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Search, Edit3, Trash2, CheckCircle, PauseCircle } from 'lucide-react';
-import type { Voucher } from '../types/accounting';
+import type { Voucher, VoucherType } from '../types/accounting';
 import { formatDateVN, formatVND, VOUCHER_META } from '../utils/format';
 
 interface VoucherTableProps {
@@ -9,6 +9,7 @@ interface VoucherTableProps {
   onDelete: (id: string) => void;
   onToggleStatus: (id: string) => void;
   emptyText?: string;
+  showTypeFilter?: boolean;
 }
 
 export const VoucherTable: React.FC<VoucherTableProps> = ({
@@ -17,14 +18,21 @@ export const VoucherTable: React.FC<VoucherTableProps> = ({
   onDelete,
   onToggleStatus,
   emptyText = 'Chưa có chứng từ nào trong phân hệ này.',
+  showTypeFilter = false,
 }) => {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'POSTED' | 'DRAFT'>('ALL');
+  const [typeFilter, setTypeFilter] = useState<'ALL' | VoucherType>('ALL');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return vouchers.filter((v) => {
       if (statusFilter !== 'ALL' && v.status !== statusFilter) return false;
+      if (typeFilter !== 'ALL' && v.voucherType !== typeFilter) return false;
+      if (fromDate && v.postedDate < fromDate) return false;
+      if (toDate && v.postedDate > toDate) return false;
       if (!q) return true;
       return (
         v.voucherNo.toLowerCase().includes(q) ||
@@ -33,7 +41,7 @@ export const VoucherTable: React.FC<VoucherTableProps> = ({
         v.lines.some((l) => l.debitAccount.includes(q) || l.creditAccount.includes(q))
       );
     });
-  }, [vouchers, query, statusFilter]);
+  }, [vouchers, query, statusFilter, typeFilter, fromDate, toDate]);
 
   const grandTotal = filtered.reduce(
     (sum, v) => sum + v.lines.reduce((s, l) => s + l.amount, 0),
@@ -44,22 +52,51 @@ export const VoucherTable: React.FC<VoucherTableProps> = ({
     <div className="rounded-lg border border-[#e0e3e8] bg-white shadow-xs">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-4 py-2.5">
-        <div className="relative min-w-[240px] flex-1 sm:max-w-sm">
+        <div className="relative min-w-[220px] flex-1 sm:max-w-sm">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-gray-400" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm số chứng từ, diễn giải, đối tượng, số TK..."
+            placeholder="Tìm số CT, diễn giải, đối tượng, số TK..."
             className="w-full rounded-md border border-gray-300 py-1.5 pr-3 pl-8 text-[12.5px] focus:border-[#2ca01c] focus:outline-none"
           />
         </div>
-        <div className="flex items-center gap-2 text-[12.5px]">
+        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          <input
+            type="date"
+            value={fromDate}
+            onChange={(e) => setFromDate(e.target.value)}
+            title="Từ ngày"
+            className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-[12px]"
+          />
+          <span className="text-gray-400">→</span>
+          <input
+            type="date"
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+            title="Đến ngày"
+            className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-[12px]"
+          />
+          {showTypeFilter && (
+            <select
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value as 'ALL' | VoucherType)}
+              className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-[12px]"
+            >
+              <option value="ALL">Tất cả loại CT</option>
+              {Object.entries(VOUCHER_META).map(([k, m]) => (
+                <option key={k} value={k}>
+                  {m.label} ({m.prefix})
+                </option>
+              ))}
+            </select>
+          )}
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'POSTED' | 'DRAFT')}
-            className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-[12.5px]"
+            className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-[12px]"
           >
-            <option value="ALL">Tất cả trạng thái ({vouchers.length})</option>
+            <option value="ALL">Tất cả ({vouchers.length})</option>
             <option value="POSTED">Đã ghi sổ</option>
             <option value="DRAFT">Chưa ghi sổ (Nháp)</option>
           </select>

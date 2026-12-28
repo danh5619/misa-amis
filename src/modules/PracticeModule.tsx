@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   GraduationCap,
   CheckCircle2,
@@ -13,7 +13,7 @@ import {
 import { PRACTICE_EXERCISES } from '../data/practiceExercises';
 import { useAccounting } from '../context/AccountingContext';
 import { gradePracticeSubmission, type PracticeGradeResult } from '../engine/accountingEngine';
-import { formatVND, generateId } from '../utils/format';
+import { formatVND, generateId, parseSafeNonNegativeNumber } from '../utils/format';
 import type { ExerciseDifficulty, JournalLine, VoucherType } from '../types/accounting';
 
 interface PracticeModuleProps {
@@ -54,9 +54,33 @@ export const PracticeModule: React.FC<PracticeModuleProps> = ({ onPostExerciseTo
     PRACTICE_EXERCISES.find((e) => e.id === selectedId) ?? PRACTICE_EXERCISES[0];
 
   const detailAccounts = useMemo(
-    () => accounts.filter((a) => a.isDetail || !accounts.some((o) => o.parentCode === a.code)),
+    () =>
+      accounts.filter(
+        (a) => !accounts.some((o) => o.code !== a.code && o.code.startsWith(a.code))
+      ),
     [accounts]
   );
+
+  // Sync saved entries on mount or when exerciseAttempts changes (e.g., resetToBlank / importJSON)
+  useEffect(() => {
+    const prev = attemptMap.get(activeEx.id);
+    if (prev && prev.userEntries.length > 0) {
+      setEntries(prev.userEntries.map((u) => ({ ...u, id: generateId('pe') })));
+    } else if (exerciseAttempts.length === 0) {
+      setEntries([{ id: generateId('pe'), debitAccount: '', creditAccount: '', amount: 0 }]);
+      setGradeResult(null);
+    }
+  }, [activeEx.id, attemptMap, exerciseAttempts.length]);
+
+  // If filter hides the currently selected exercise, auto-select first visible item
+  useEffect(() => {
+    if (filteredList.length > 0 && !filteredList.some((e) => e.id === selectedId)) {
+      setSelectedId(filteredList[0].id);
+      setShowHint(false);
+      setShowSolution(false);
+      setGradeResult(null);
+    }
+  }, [filteredList, selectedId]);
 
   const completedCount = exerciseAttempts.filter((a) => a.completed).length;
   const progressPct = Math.round((completedCount / PRACTICE_EXERCISES.length) * 100);
@@ -327,7 +351,9 @@ export const PracticeModule: React.FC<PracticeModuleProps> = ({ onPostExerciseTo
                           onChange={(e) =>
                             setEntries((prev) =>
                               prev.map((x) =>
-                                x.id === row.id ? { ...x, amount: Number(e.target.value) } : x
+                                x.id === row.id
+                                  ? { ...x, amount: parseSafeNonNegativeNumber(e.target.value, 0) }
+                                  : x
                               )
                             )
                           }

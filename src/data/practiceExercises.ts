@@ -321,12 +321,12 @@ export const PRACTICE_EXERCISES: PracticeExercise[] = [
     difficulty: 'NANG_CAO',
     scenario:
       'Cuối năm 2026, khoản nợ phải thu quá hạn trên 1 năm của một khách hàng là 100.000.000 đồng, doanh nghiệp trích lập dự phòng phải thu khó đòi mức 50% (50.000.000 đồng).',
-    hint: 'Trích lập dự phòng phải thu khó đòi tính vào chi phí quản lý doanh nghiệp (Nợ 6428 / Có 2293).',
-    legalBasis: 'Thông tư 99/2025/TT-BTC — TK 2293 (Dự phòng phải thu khó đòi) & TK 6428.',
+    hint: 'Trích lập dự phòng phải thu khó đòi tính vào chi phí dự phòng thuộc QLDN (Nợ 6426 / Có 2293).',
+    legalBasis: 'Thông tư 99/2025/TT-BTC — TK 2293 (Dự phòng phải thu khó đòi) & TK 6426 (Chi phí dự phòng).',
     explanation:
-      'Dự phòng phải thu khó đòi là tài khoản điều chỉnh giảm tài sản (có số dư Có và trình bày số âm trên B01-DN mã 137): Nợ TK 6428 / Có TK 2293: 50.000.000 đ.',
+      'Dự phòng phải thu khó đòi là tài khoản điều chỉnh giảm tài sản (có số dư Có và trình bày số âm trên B01-DN mã 137): Nợ TK 6426 / Có TK 2293: 50.000.000 đ.',
     expectedEntries: [
-      { debitAccount: '6428', creditAccount: '2293', amount: 50_000_000, note: 'Trích lập dự phòng phải thu khó đòi' },
+      { debitAccount: '6426', creditAccount: '2293', amount: 50_000_000, note: 'Trích lập dự phòng phải thu khó đòi' },
     ],
     suggestedVoucherType: 'GENERAL',
   },

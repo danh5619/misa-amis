@@ -1,7 +1,8 @@
 import type { VoucherType } from '../types/accounting';
 
 export function formatVND(amount: number): string {
-  const rounded = Math.round(amount || 0);
+  if (!Number.isFinite(amount)) return '0';
+  const rounded = Math.round(amount);
   if (rounded === 0) return '0';
   const sign = rounded < 0 ? '-' : '';
   return sign + Math.abs(rounded).toLocaleString('vi-VN');
@@ -13,9 +14,36 @@ export function formatCurrency(amount: number): string {
 
 export function formatDateVN(isoDate?: string): string {
   if (!isoDate) return '';
-  const parts = isoDate.split('-');
+  const datePart = isoDate.split('T')[0];
+  const parts = datePart.split('-');
   if (parts.length !== 3) return isoDate;
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+export function parseSafeNonNegativeNumber(raw: string | number, fallback = 0): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 ? raw : fallback;
+  }
+  const cleaned = raw.trim().replace(/\s+/g, '');
+  if (!cleaned) return fallback;
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num >= 0 ? num : fallback;
+}
+
+export function getMonthEndISO(month: string): string | null {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return null;
+  const [y, m] = month.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${month}-${String(lastDay).padStart(2, '0')}`;
+}
+
+/**
+ * Ngăn CSV / Excel formula injection (ô bắt đầu bằng =, +, -, @, tab, CR)
+ */
+export function sanitizeCsvCell(value: unknown, isNumeric = false): string {
+  const str = String(value ?? '');
+  const safe = !isNumeric && /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 export function generateId(prefix = 'id'): string {
@@ -43,8 +71,11 @@ export function getNextVoucherNo(voucherType: VoucherType, existingNos: string[]
   let maxNum = 0;
   for (const no of existingNos) {
     if (no.startsWith(prefix)) {
-      const n = parseInt(no.slice(prefix.length).replace(/\D/g, ''), 10);
-      if (!Number.isNaN(n) && n > maxNum) maxNum = n;
+      const match = no.slice(prefix.length).match(/^(\d+)/);
+      if (match) {
+        const n = parseInt(match[1], 10);
+        if (!Number.isNaN(n) && n > maxNum) maxNum = n;
+      }
     }
   }
   return `${prefix}${String(maxNum + 1).padStart(4, '0')}`;

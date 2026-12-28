@@ -356,16 +356,18 @@ export function createSamplePayrollSheets(partners: Partner[]): PayrollSheet[] {
 
 export function createSampleVouchers(payrollSheets: PayrollSheet[]): Voucher[] {
   const janPayroll = payrollSheets[0];
-  const salesGross = janPayroll.rows
-    .filter((r) => r.expenseAccount === '6411')
-    .reduce((s, r) => s + r.grossSalary, 0);
-  const adminGross = janPayroll.rows
-    .filter((r) => r.expenseAccount === '6421')
-    .reduce((s, r) => s + r.grossSalary, 0);
-  const coBhxh = janPayroll.rows.reduce((s, r) => s + r.bhxhCo, 0);
-  const coBhyt = janPayroll.rows.reduce((s, r) => s + r.bhytCo, 0);
-  const coBhtn = janPayroll.rows.reduce((s, r) => s + r.bhtnCo, 0);
-  const coKpcd = janPayroll.rows.reduce((s, r) => s + r.kpcdCo, 0);
+  const salesRows = janPayroll.rows.filter((r) => r.expenseAccount === '6411');
+  const adminRows = janPayroll.rows.filter((r) => r.expenseAccount === '6421');
+  const salesGross = salesRows.reduce((s, r) => s + r.grossSalary, 0);
+  const adminGross = adminRows.reduce((s, r) => s + r.grossSalary, 0);
+  const sumCo = (rows: typeof janPayroll.rows) => ({
+    bhxh: rows.reduce((s, r) => s + r.bhxhCo, 0),
+    bhyt: rows.reduce((s, r) => s + r.bhytCo, 0),
+    bhtn: rows.reduce((s, r) => s + r.bhtnCo, 0),
+    kpcd: rows.reduce((s, r) => s + r.kpcdCo, 0),
+  });
+  const adminCo = sumCo(adminRows);
+  const salesCo = sumCo(salesRows);
   const empBhxh = janPayroll.rows.reduce((s, r) => s + r.bhxhEmp, 0);
   const empBhyt = janPayroll.rows.reduce((s, r) => s + r.bhytEmp, 0);
   const empBhtn = janPayroll.rows.reduce((s, r) => s + r.bhtnEmp, 0);
@@ -379,28 +381,21 @@ export function createSampleVouchers(payrollSheets: PayrollSheet[]): Voucher[] {
       voucherType: 'BANK_PAYMENT',
       date: '2026-01-05',
       postedDate: '2026-01-05',
-      description: 'Nộp lệ phí môn bài năm 2026 và thuế GTGT kỳ trước vào NSNN',
+      description: 'Nộp thuế GTGT kỳ trước vào NSNN và gia hạn phí chữ ký số năm 2026',
       bankAccountId: 'bank-vcb',
       status: 'POSTED',
       createdAt: '2026-01-05T08:30:00Z',
       lines: [
         {
           id: 'l-bn1-1',
-          description: 'Ghi nhận lệ phí môn bài năm 2026 (bậc 2)',
-          debitAccount: '6425',
-          creditAccount: '3338',
-          amount: 2_000_000,
-        },
-        {
-          id: 'l-bn1-2',
-          description: 'Chuyển khoản nộp lệ phí môn bài 2026',
-          debitAccount: '3338',
+          description: 'Chi phí gia hạn chữ ký số & phần mềm hóa đơn điện tử 2026',
+          debitAccount: '6427',
           creditAccount: '1121',
           amount: 2_000_000,
         },
         {
           id: 'l-bn1-3',
-          description: 'Nộp thuế GTGT còn phải nộp kỳ trước',
+          description: 'Nộp thuế GTGT còn phải nộp kỳ trước vào NSNN',
           debitAccount: '33311',
           creditAccount: '1121',
           amount: 45_000_000,
@@ -622,13 +617,13 @@ export function createSampleVouchers(payrollSheets: PayrollSheet[]): Voucher[] {
         partnerName: 'Trường Đại học Công nghệ Phương Đông',
         vatRate: 10,
         goodsAmount: 141_400_000,
-        vatAmount: 14_140_000,
+        vatAmount: 13_140_000,
         direction: 'OUT',
       },
       lines: [
         {
           id: 'l-bh2-1',
-          description: 'Doanh thu bán 10 Máy in Canon + 8 Bộ Wi-Fi Aruba',
+          description: 'Doanh thu bán 10 Máy in Canon + 8 Bộ Wi-Fi Aruba (VAT 10%)',
           debitAccount: '131',
           creditAccount: '5111',
           amount: 91_400_000,
@@ -636,7 +631,7 @@ export function createSampleVouchers(payrollSheets: PayrollSheet[]): Voucher[] {
         },
         {
           id: 'l-bh2-2',
-          description: 'Doanh thu cung cấp 2 gói dịch vụ triển khai hạ tầng IT',
+          description: 'Doanh thu cung cấp 2 gói dịch vụ triển khai hạ tầng IT (VAT 8%)',
           debitAccount: '131',
           creditAccount: '5113',
           amount: 50_000_000,
@@ -644,10 +639,10 @@ export function createSampleVouchers(payrollSheets: PayrollSheet[]): Voucher[] {
         },
         {
           id: 'l-bh2-3',
-          description: 'Thuế GTGT đầu ra 10% (HĐ 00000002)',
+          description: 'Thuế GTGT đầu ra (9,14tr HH 10% + 4tr DV 8% — HĐ 00000002)',
           debitAccount: '131',
           creditAccount: '33311',
-          amount: 14_140_000,
+          amount: 13_140_000,
           partnerId: 'kh-03',
         },
         {
@@ -783,31 +778,59 @@ export function createSampleVouchers(payrollSheets: PayrollSheet[]): Voucher[] {
         },
         {
           id: 'l-tl1-3',
-          description: 'BHXH (17.5%) doanh nghiệp chịu tính vào chi phí',
+          description: 'BHXH (17.5%) DN đóng — Bộ phận Quản lý',
           debitAccount: '6421',
           creditAccount: '3383',
-          amount: coBhxh,
+          amount: adminCo.bhxh,
         },
         {
           id: 'l-tl1-4',
-          description: 'BHYT (3%) doanh nghiệp chịu tính vào chi phí',
+          description: 'BHYT (3%) DN đóng — Bộ phận Quản lý',
           debitAccount: '6421',
           creditAccount: '3384',
-          amount: coBhyt,
+          amount: adminCo.bhyt,
         },
         {
           id: 'l-tl1-5',
-          description: 'BHTN (1%) doanh nghiệp chịu tính vào chi phí',
+          description: 'BHTN (1%) DN đóng — Bộ phận Quản lý',
           debitAccount: '6421',
           creditAccount: '3386',
-          amount: coBhtn,
+          amount: adminCo.bhtn,
         },
         {
           id: 'l-tl1-6',
-          description: 'Kinh phí công đoàn (2%) doanh nghiệp chịu',
+          description: 'KPCĐ (2%) DN đóng — Bộ phận Quản lý',
           debitAccount: '6421',
           creditAccount: '3382',
-          amount: coKpcd,
+          amount: adminCo.kpcd,
+        },
+        {
+          id: 'l-tl1-3s',
+          description: 'BHXH (17.5%) DN đóng — Bộ phận Kinh doanh',
+          debitAccount: '6411',
+          creditAccount: '3383',
+          amount: salesCo.bhxh,
+        },
+        {
+          id: 'l-tl1-4s',
+          description: 'BHYT (3%) DN đóng — Bộ phận Kinh doanh',
+          debitAccount: '6411',
+          creditAccount: '3384',
+          amount: salesCo.bhyt,
+        },
+        {
+          id: 'l-tl1-5s',
+          description: 'BHTN (1%) DN đóng — Bộ phận Kinh doanh',
+          debitAccount: '6411',
+          creditAccount: '3386',
+          amount: salesCo.bhtn,
+        },
+        {
+          id: 'l-tl1-6s',
+          description: 'KPCĐ (2%) DN đóng — Bộ phận Kinh doanh',
+          debitAccount: '6411',
+          creditAccount: '3382',
+          amount: salesCo.kpcd,
         },
         {
           id: 'l-tl1-7',
@@ -965,9 +988,23 @@ export async function createBlankDatabase(companyName = 'CÔNG TY TNHH THỰC H�
   );
 }
 
+let initPromise: Promise<void> | null = null;
+
 export async function ensureDatabaseInitialized(): Promise<void> {
-  const count = await db.company.count();
-  if (count === 0) {
-    await seedSampleDatabase();
+  if (!initPromise) {
+    initPromise = (async () => {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+          void navigator.storage.persist().catch(() => {});
+        }
+        const count = await db.company.count();
+        if (count === 0) {
+          await seedSampleDatabase();
+        }
+      } finally {
+        initPromise = null;
+      }
+    })();
   }
+  return initPromise;
 }

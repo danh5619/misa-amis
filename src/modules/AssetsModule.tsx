@@ -1,37 +1,30 @@
 import React, { useState } from 'react';
-import { Building2, Plus, Calculator, Trash2, X } from 'lucide-react';
+import { Building2, Plus, Calculator, Trash2, X, Edit3 } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
-import { formatDateVN, formatVND, generateId, todayISO } from '../utils/format';
+import {
+  formatDateVN,
+  formatVND,
+  generateId,
+  parseSafeNonNegativeNumber,
+  todayISO,
+} from '../utils/format';
 import type { AssetKind, FixedAsset } from '../types/accounting';
 
 export const AssetsModule: React.FC = () => {
-  const { fixedAssets, saveFixedAsset, deleteFixedAsset, postMonthlyDepreciation } = useAccounting();
+  const { fixedAssets, saveFixedAsset, deleteFixedAsset, postMonthlyDepreciation, notify } =
+    useAccounting();
   const [filterKind, setFilterKind] = useState<'ALL' | AssetKind>('ALL');
   const [depMonth, setDepMonth] = useState('2026-02');
-  const [showAdd, setShowAdd] = useState(false);
-
-  const [form, setForm] = useState<Omit<FixedAsset, 'id' | 'postedMonths' | 'status'>>({
-    code: '',
-    name: '',
-    kind: 'TSCD',
-    department: 'Phòng Quản lý',
-    acquisitionDate: todayISO(),
-    originalCost: 50_000_000,
-    usefulLifeMonths: 36,
-    accumulatedOpening: 0,
-    assetAccount: '2112',
-    depreciationAccount: '2141',
-    expenseAccount: '6424',
-  });
+  const [editingAsset, setEditingAsset] = useState<FixedAsset | null>(null);
 
   const filtered = fixedAssets.filter((a) => filterKind === 'ALL' || a.kind === filterKind);
 
   const calcStats = (a: FixedAsset) => {
     const monthly = a.usefulLifeMonths > 0 ? Math.round(a.originalCost / a.usefulLifeMonths) : 0;
-    const accumulated = Math.min(
-      a.originalCost,
-      a.accumulatedOpening + a.postedMonths.length * monthly
-    );
+    const accumulated =
+      a.status === 'FULLY_DEPRECIATED'
+        ? a.originalCost
+        : Math.min(a.originalCost, a.accumulatedOpening + a.postedMonths.length * monthly);
     const remaining = Math.max(0, a.originalCost - accumulated);
     return { monthly, accumulated, remaining };
   };
@@ -40,21 +33,47 @@ export const AssetsModule: React.FC = () => {
   const totalAccumulated = filtered.reduce((s, a) => s + calcStats(a).accumulated, 0);
   const totalRemaining = totalOriginal - totalAccumulated;
 
-  const handleSaveAsset = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!form.code.trim() || !form.name.trim()) return;
-    await saveFixedAsset({
-      ...form,
+  const openNewModal = () => {
+    setEditingAsset({
       id: generateId('fa'),
+      code: '',
+      name: '',
+      kind: 'TSCD',
+      department: 'Phòng Quản lý',
+      acquisitionDate: todayISO(),
+      originalCost: 50_000_000,
+      usefulLifeMonths: 36,
+      accumulatedOpening: 0,
+      assetAccount: '2112',
+      depreciationAccount: '2141',
+      expenseAccount: '6424',
       postedMonths: [],
       status: 'ACTIVE',
     });
-    setShowAdd(false);
-    setForm({
-      ...form,
-      code: '',
-      name: '',
+  };
+
+  const handleSaveAsset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAsset) return;
+    if (!editingAsset.code.trim() || !editingAsset.name.trim()) {
+      notify('Vui lòng nhập Mã và Tên tài sản/CCDC.', 'error');
+      return;
+    }
+    if (!Number.isFinite(editingAsset.originalCost) || editingAsset.originalCost <= 0) {
+      notify('Nguyên giá / Giá trị ban đầu phải lớn hơn 0.', 'error');
+      return;
+    }
+    if (!Number.isFinite(editingAsset.usefulLifeMonths) || editingAsset.usefulLifeMonths <= 0) {
+      notify('Thời gian khấu hao / phân bổ (tháng) phải lớn hơn 0.', 'error');
+      return;
+    }
+    await saveFixedAsset({
+      ...editingAsset,
+      code: editingAsset.code.trim(),
+      name: editingAsset.name.trim(),
+      accumulatedOpening: Math.min(editingAsset.originalCost, Math.max(0, editingAsset.accumulatedOpening || 0)),
     });
+    setEditingAsset(null);
   };
 
   return (
@@ -91,7 +110,7 @@ export const AssetsModule: React.FC = () => {
             <Calculator className="h-4 w-4" /> Tính & Hạch toán KH/PB tháng
           </button>
           <button
-            onClick={() => setShowAdd(true)}
+            onClick={openNewModal}
             className="flex items-center gap-1.5 rounded-md border border-[#2ca01c] bg-white px-3 py-1.5 text-[13px] font-semibold text-[#2ca01c] hover:bg-emerald-50"
           >
             <Plus className="h-4 w-4" /> Ghi tăng mới
@@ -152,7 +171,7 @@ export const AssetsModule: React.FC = () => {
               <th className="px-3 py-2.5 text-right">Giá trị còn lại</th>
               <th className="px-3 py-2.5 text-center">Định khoản</th>
               <th className="px-3 py-2.5">Đã trích</th>
-              <th className="px-3 py-2.5"></th>
+              <th className="px-3 py-2.5 text-right">Thao tác</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
@@ -172,7 +191,12 @@ export const AssetsModule: React.FC = () => {
                       {a.kind === 'TSCD' ? 'TSCĐ' : 'CCDC'}
                     </span>
                   </td>
-                  <td className="px-3 py-2.5 font-medium text-gray-900">{a.name}</td>
+                  <td className="px-3 py-2.5 font-medium text-gray-900">
+                    {a.name}
+                    <span className="ml-1.5 rounded bg-gray-100 px-1 py-0.5 font-mono text-[10.5px] text-gray-500">
+                      TK {a.assetAccount}
+                    </span>
+                  </td>
                   <td className="px-3 py-2.5 text-gray-600">{a.department}</td>
                   <td className="px-3 py-2.5 num">{formatDateVN(a.acquisitionDate)}</td>
                   <td className="px-3 py-2.5 text-right font-semibold num">{formatVND(a.originalCost)}</td>
@@ -187,12 +211,20 @@ export const AssetsModule: React.FC = () => {
                   <td className="px-3 py-2.5 text-[11.5px] text-gray-500">
                     {a.postedMonths.length > 0 ? a.postedMonths.join(', ') : 'Chưa trích'}
                   </td>
-                  <td className="px-3 py-2.5 text-right">
+                  <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                    <button
+                      onClick={() => setEditingAsset(a)}
+                      className="rounded p-1 text-blue-600 hover:bg-blue-50"
+                      title="Sửa tài sản"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                    </button>
                     <button
                       onClick={() => {
                         if (window.confirm(`Xóa ${a.name}?`)) void deleteFixedAsset(a.id);
                       }}
-                      className="rounded p-1 text-rose-500 hover:bg-rose-50"
+                      className="ml-1 rounded p-1 text-rose-500 hover:bg-rose-50"
+                      title="Xóa tài sản"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -204,16 +236,24 @@ export const AssetsModule: React.FC = () => {
         </table>
       </div>
 
-      {/* Add Asset Modal */}
-      {showAdd && (
+      {/* Add / Edit Asset Modal */}
+      {editingAsset && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
             onSubmit={handleSaveAsset}
-            className="w-full max-w-xl rounded-xl bg-white p-5 shadow-2xl"
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl bg-white p-5 shadow-2xl"
           >
             <div className="mb-4 flex items-center justify-between border-b border-gray-200 pb-3">
-              <h3 className="text-[15px] font-bold text-gray-900">Ghi tăng TSCĐ / CCDC mới</h3>
-              <button type="button" onClick={() => setShowAdd(false)} className="text-gray-400 hover:text-gray-600">
+              <h3 className="text-[15px] font-bold text-gray-900">
+                {fixedAssets.some((a) => a.id === editingAsset.id)
+                  ? `Cập nhật ${editingAsset.code}`
+                  : 'Ghi tăng TSCĐ / CCDC mới'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingAsset(null)}
+                className="text-gray-400 hover:text-gray-600"
+              >
                 <X className="h-5 w-5" />
               </button>
             </div>
@@ -221,11 +261,11 @@ export const AssetsModule: React.FC = () => {
               <div>
                 <label className="mb-1 block text-[12px] font-semibold">Loại tài sản</label>
                 <select
-                  value={form.kind}
+                  value={editingAsset.kind}
                   onChange={(e) => {
                     const k = e.target.value as AssetKind;
-                    setForm({
-                      ...form,
+                    setEditingAsset({
+                      ...editingAsset,
                       kind: k,
                       assetAccount: k === 'TSCD' ? '2112' : '242',
                       depreciationAccount: k === 'TSCD' ? '2141' : '242',
@@ -242,8 +282,8 @@ export const AssetsModule: React.FC = () => {
                 <label className="mb-1 block text-[12px] font-semibold">Mã tài sản *</label>
                 <input
                   required
-                  value={form.code}
-                  onChange={(e) => setForm({ ...form, code: e.target.value })}
+                  value={editingAsset.code}
+                  onChange={(e) => setEditingAsset({ ...editingAsset, code: e.target.value })}
                   placeholder="TSCD-003"
                   className="w-full rounded border border-gray-300 px-2.5 py-1.5 font-mono text-[13px]"
                 />
@@ -252,8 +292,8 @@ export const AssetsModule: React.FC = () => {
                 <label className="mb-1 block text-[12px] font-semibold">Tên tài sản / CCDC *</label>
                 <input
                   required
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  value={editingAsset.name}
+                  onChange={(e) => setEditingAsset({ ...editingAsset, name: e.target.value })}
                   placeholder="VD: Phần mềm kế toán / Máy in công nghiệp..."
                   className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-[13px]"
                 />
@@ -261,8 +301,8 @@ export const AssetsModule: React.FC = () => {
               <div>
                 <label className="mb-1 block text-[12px] font-semibold">Bộ phận sử dụng</label>
                 <input
-                  value={form.department}
-                  onChange={(e) => setForm({ ...form, department: e.target.value })}
+                  value={editingAsset.department}
+                  onChange={(e) => setEditingAsset({ ...editingAsset, department: e.target.value })}
                   className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-[13px]"
                 />
               </div>
@@ -270,36 +310,82 @@ export const AssetsModule: React.FC = () => {
                 <label className="mb-1 block text-[12px] font-semibold">Ngày ghi tăng</label>
                 <input
                   type="date"
-                  value={form.acquisitionDate}
-                  onChange={(e) => setForm({ ...form, acquisitionDate: e.target.value })}
+                  value={editingAsset.acquisitionDate}
+                  onChange={(e) =>
+                    setEditingAsset({ ...editingAsset, acquisitionDate: e.target.value })
+                  }
                   className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-[13px]"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[12px] font-semibold">Nguyên giá / Giá trị (VNĐ)</label>
+                <label className="mb-1 block text-[12px] font-semibold">Nguyên giá / Giá trị (VNĐ) *</label>
                 <input
                   type="number"
                   min={1}
-                  value={form.originalCost}
-                  onChange={(e) => setForm({ ...form, originalCost: Number(e.target.value) })}
+                  required
+                  value={editingAsset.originalCost}
+                  onChange={(e) =>
+                    setEditingAsset({
+                      ...editingAsset,
+                      originalCost: parseSafeNonNegativeNumber(e.target.value, 0),
+                    })
+                  }
                   className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-right text-[13px] num"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[12px] font-semibold">Thời gian KH/PB (tháng)</label>
+                <label className="mb-1 block text-[12px] font-semibold">Thời gian KH/PB (tháng) *</label>
                 <input
                   type="number"
                   min={1}
-                  value={form.usefulLifeMonths}
-                  onChange={(e) => setForm({ ...form, usefulLifeMonths: Number(e.target.value) })}
+                  required
+                  value={editingAsset.usefulLifeMonths}
+                  onChange={(e) =>
+                    setEditingAsset({
+                      ...editingAsset,
+                      usefulLifeMonths: parseSafeNonNegativeNumber(e.target.value, 1),
+                    })
+                  }
                   className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-right text-[13px] num"
                 />
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold">Hao mòn lũy kế đầu kỳ (VNĐ)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editingAsset.accumulatedOpening}
+                  onChange={(e) =>
+                    setEditingAsset({
+                      ...editingAsset,
+                      accumulatedOpening: parseSafeNonNegativeNumber(e.target.value, 0),
+                    })
+                  }
+                  className="w-full rounded border border-gray-300 px-2.5 py-1.5 text-right text-[13px] num"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-semibold">TK Nguyên giá / Tài sản</label>
+                <select
+                  value={editingAsset.assetAccount}
+                  onChange={(e) => setEditingAsset({ ...editingAsset, assetAccount: e.target.value })}
+                  className="w-full rounded border border-gray-300 px-2.5 py-1.5 font-mono text-[13px]"
+                >
+                  <option value="2111">2111 - Nhà cửa, vật kiến trúc</option>
+                  <option value="2112">2112 - Máy móc, thiết bị</option>
+                  <option value="2113">2113 - Phương tiện vận tải</option>
+                  <option value="2114">2114 - Thiết bị, dụng cụ quản lý</option>
+                  <option value="213">213 - TSCĐ vô hình</option>
+                  <option value="242">242 - Chi phí trả trước (CCDC)</option>
+                </select>
               </div>
               <div>
                 <label className="mb-1 block text-[12px] font-semibold">TK Chi phí (Nợ)</label>
                 <select
-                  value={form.expenseAccount}
-                  onChange={(e) => setForm({ ...form, expenseAccount: e.target.value })}
+                  value={editingAsset.expenseAccount}
+                  onChange={(e) =>
+                    setEditingAsset({ ...editingAsset, expenseAccount: e.target.value })
+                  }
                   className="w-full rounded border border-gray-300 px-2.5 py-1.5 font-mono text-[13px]"
                 >
                   <option value="6424">6424 - CP Khấu hao TSCĐ quản lý</option>
@@ -311,8 +397,10 @@ export const AssetsModule: React.FC = () => {
               <div>
                 <label className="mb-1 block text-[12px] font-semibold">TK Hao mòn / Phân bổ (Có)</label>
                 <select
-                  value={form.depreciationAccount}
-                  onChange={(e) => setForm({ ...form, depreciationAccount: e.target.value })}
+                  value={editingAsset.depreciationAccount}
+                  onChange={(e) =>
+                    setEditingAsset({ ...editingAsset, depreciationAccount: e.target.value })
+                  }
                   className="w-full rounded border border-gray-300 px-2.5 py-1.5 font-mono text-[13px]"
                 >
                   <option value="2141">2141 - Hao mòn TSCĐ hữu hình</option>
@@ -324,7 +412,7 @@ export const AssetsModule: React.FC = () => {
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setShowAdd(false)}
+                onClick={() => setEditingAsset(null)}
                 className="rounded-md border border-gray-300 px-4 py-1.5 text-[13px]"
               >
                 Hủy

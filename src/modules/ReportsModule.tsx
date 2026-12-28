@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BarChart3, Printer, Download, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
 import {
@@ -9,21 +9,34 @@ import {
   computeIncomeStatementB02,
   computeTrialBalance,
 } from '../engine/accountingEngine';
-import { formatDateVN, formatVND } from '../utils/format';
+import { formatDateVN, formatVND, sanitizeCsvCell } from '../utils/format';
+import type { Voucher } from '../types/accounting';
 
 type ReportTab = 'b01' | 'b02' | 'b03' | 'trial' | 'journal' | 'ledger';
 
-export const ReportsModule: React.FC = () => {
-  const { company, accounts, vouchers } = useAccounting();
+interface ReportsModuleProps {
+  onEditVoucher?: (v: Voucher) => void;
+}
+
+export const ReportsModule: React.FC<ReportsModuleProps> = ({ onEditVoucher }) => {
+  const { company, accounts, partners, vouchers } = useAccounting();
+  const fiscalYear = company?.fiscalYear ?? 2026;
   const [activeReport, setActiveReport] = useState<ReportTab>('b01');
-  const [fromDate, setFromDate] = useState('2026-01-01');
-  const [toDate, setToDate] = useState('2026-12-31');
+  const [fromDate, setFromDate] = useState(`${fiscalYear}-01-01`);
+  const [toDate, setToDate] = useState(`${fiscalYear}-12-31`);
   const [selectedAcc, setSelectedAcc] = useState('112');
   const [hideZeroRows, setHideZeroRows] = useState(true);
 
+  useEffect(() => {
+    setFromDate(`${fiscalYear}-01-01`);
+    setToDate(`${fiscalYear}-12-31`);
+  }, [fiscalYear]);
+
+  const voucherMap = useMemo(() => new Map(vouchers.map((v) => [v.id, v])), [vouchers]);
+
   const b01 = useMemo(
-    () => computeBalanceSheetB01(accounts, vouchers, toDate),
-    [accounts, vouchers, toDate]
+    () => computeBalanceSheetB01(accounts, vouchers, toDate, partners),
+    [accounts, vouchers, toDate, partners]
   );
   const b02 = useMemo(
     () => computeIncomeStatementB02(accounts, vouchers, fromDate, toDate),
@@ -113,7 +126,15 @@ export const ReportsModule: React.FC = () => {
       ];
     }
 
-    const csv = '\uFEFF' + csvRows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(',')).join('\n');
+    const csv =
+      '\uFEFF' +
+      csvRows
+        .map((r, rowIdx) =>
+          r
+            .map((c) => sanitizeCsvCell(c, rowIdx > 0 && /^-?\d+(\.\d+)?$/.test(c)))
+            .join(',')
+        )
+        .join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -136,7 +157,7 @@ export const ReportsModule: React.FC = () => {
           <div className="italic text-gray-500">
             (Ban hành kèm theo Thông tư số 99/2025/TT-BTC
             <br />
-            ngày .../2025 của Bộ Tài chính — hiệu lực từ 01/01/2026)
+            ngày 27/10/2025 của Bộ Tài chính — hiệu lực từ 01/01/2026)
           </div>
         </div>
       </div>
@@ -149,7 +170,7 @@ export const ReportsModule: React.FC = () => {
   );
 
   const reportFooterSignatures = (
-    <div className="grid grid-cols-3 gap-4 border-t border-gray-200 px-6 py-6 text-center text-[12.5px]">
+    <div className="print-signatures grid grid-cols-3 gap-4 border-t border-gray-200 px-6 py-6 text-center text-[12.5px]">
       <div>
         <div className="font-bold">Người lập biểu</div>
         <div className="text-[11px] italic text-gray-500">(Ký, họ tên)</div>
@@ -285,7 +306,7 @@ export const ReportsModule: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {b01.lines
-                    .filter((l) => !hideZeroRows || l.isHeader || l.isTotal || l.amount !== 0)
+                    .filter((l) => !hideZeroRows || l.isHeader || l.amount !== 0)
                     .map((l) => (
                       <tr
                         key={l.code}
@@ -496,7 +517,7 @@ export const ReportsModule: React.FC = () => {
                         <td className="px-2.5 py-1.5 font-mono text-[#0075c0]">{r.code}</td>
                         <td
                           className="px-2.5 py-1.5"
-                          style={{ paddingLeft: `${(r.code.length - 3) * 14 + 10}px` }}
+                          style={{ paddingLeft: `${Math.max(0, r.code.length - 3) * 14 + 10}px` }}
                         >
                           {r.name}
                         </td>
@@ -563,10 +584,18 @@ export const ReportsModule: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {journal.map((j, idx) => (
-                    <tr key={idx} className="hover:bg-gray-50">
+                    <tr key={`${j.voucherId}-${idx}`} className="hover:bg-gray-50">
                       <td className="whitespace-nowrap px-3 py-1.5 num">{formatDateVN(j.postedDate)}</td>
-                      <td className="whitespace-nowrap px-3 py-1.5 font-mono font-semibold text-[#0075c0]">
-                        {j.voucherNo}
+                      <td className="whitespace-nowrap px-3 py-1.5">
+                        <button
+                          onClick={() => {
+                            const v = voucherMap.get(j.voucherId);
+                            if (v) onEditVoucher?.(v);
+                          }}
+                          className="font-mono font-semibold text-[#0075c0] hover:underline"
+                        >
+                          {j.voucherNo}
+                        </button>
                       </td>
                       <td className="px-3 py-1.5 text-gray-800">{j.description}</td>
                       <td className="px-3 py-1.5 text-center font-mono font-semibold text-blue-700">
@@ -648,10 +677,18 @@ export const ReportsModule: React.FC = () => {
                     </td>
                   </tr>
                   {ledger.entries.map((e, i) => (
-                    <tr key={i} className="hover:bg-gray-50">
+                    <tr key={`${e.voucherId}-${i}`} className="hover:bg-gray-50">
                       <td className="whitespace-nowrap px-3 py-1.5 num">{formatDateVN(e.postedDate)}</td>
-                      <td className="whitespace-nowrap px-3 py-1.5 font-mono font-semibold text-[#0075c0]">
-                        {e.voucherNo}
+                      <td className="whitespace-nowrap px-3 py-1.5">
+                        <button
+                          onClick={() => {
+                            const v = voucherMap.get(e.voucherId);
+                            if (v) onEditVoucher?.(v);
+                          }}
+                          className="font-mono font-semibold text-[#0075c0] hover:underline"
+                        >
+                          {e.voucherNo}
+                        </button>
                       </td>
                       <td className="px-3 py-1.5 text-gray-800">{e.description}</td>
                       <td className="px-3 py-1.5 text-center font-mono text-gray-600">{e.contraAccount}</td>

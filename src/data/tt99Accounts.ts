@@ -89,6 +89,7 @@ export function createTT99Accounts(): Account[] {
     { code: '2413', name: 'Sửa chữa lớn TSCĐ', category: 'ASSET', normalSide: 'DEBIT', parentCode: '241', isDetail: true },
     { code: '2414', name: 'Nâng cấp, cải tạo TSCĐ', category: 'ASSET', normalSide: 'DEBIT', parentCode: '241', isDetail: true, tt99Tag: 'NEW', tt99Note: 'Tài khoản mới tại TT99 tập hợp chi phí nâng cấp, cải tạo làm tăng lợi ích kinh tế TSCĐ.' },
     { code: '242', name: 'Chi phí trả trước', category: 'ASSET', normalSide: 'DEBIT', isDetail: true },
+    { code: '243', name: 'Tài sản thuế thu nhập hoãn lại', category: 'ASSET', normalSide: 'DEBIT', isDetail: true },
     { code: '244', name: 'Cầm cố, thế chấp, ký quỹ, ký cược', category: 'ASSET', normalSide: 'DEBIT', isDetail: true },
 
     // LOẠI 3: NỢ PHẢI TRẢ
@@ -100,7 +101,7 @@ export function createTT99Accounts(): Account[] {
     { code: '33312', name: 'Thuế GTGT hàng nhập khẩu', category: 'LIABILITY', normalSide: 'CREDIT', parentCode: '3331', isDetail: true },
     { code: '3334', name: 'Thuế thu nhập doanh nghiệp', category: 'LIABILITY', normalSide: 'CREDIT', parentCode: '333', isDetail: true },
     { code: '3335', name: 'Thuế thu nhập cá nhân', category: 'LIABILITY', normalSide: 'CREDIT', parentCode: '333', isDetail: true },
-    { code: '3338', name: 'Thuế bảo vệ môi trường và các loại thuế khác (Lệ phí môn bài)', category: 'LIABILITY', normalSide: 'CREDIT', parentCode: '333', isDetail: true },
+    { code: '3338', name: 'Thuế bảo vệ môi trường và các loại thuế, phí khác', category: 'LIABILITY', normalSide: 'CREDIT', parentCode: '333', isDetail: true },
     { code: '334', name: 'Phải trả người lao động', category: 'LIABILITY', normalSide: 'CREDIT', isDetail: true },
     { code: '335', name: 'Chi phí phải trả', category: 'LIABILITY', normalSide: 'CREDIT', isDetail: true },
     { code: '338', name: 'Phải trả, phải nộp khác', category: 'LIABILITY', normalSide: 'CREDIT', isDetail: false },
@@ -113,6 +114,7 @@ export function createTT99Accounts(): Account[] {
     { code: '341', name: 'Vay và nợ thuê tài chính', category: 'LIABILITY', normalSide: 'CREDIT', isDetail: false },
     { code: '3411', name: 'Các khoản đi vay', category: 'LIABILITY', normalSide: 'CREDIT', parentCode: '341', isDetail: true },
     { code: '344', name: 'Nhận ký quỹ, ký cược', category: 'LIABILITY', normalSide: 'CREDIT', isDetail: true },
+    { code: '347', name: 'Thuế thu nhập hoãn lại phải trả', category: 'LIABILITY', normalSide: 'CREDIT', isDetail: true },
     { code: '352', name: 'Dự phòng phải trả', category: 'LIABILITY', normalSide: 'CREDIT', isDetail: true },
     { code: '353', name: 'Quỹ khen thưởng, phúc lợi', category: 'LIABILITY', normalSide: 'CREDIT', isDetail: true },
 
@@ -155,6 +157,7 @@ export function createTT99Accounts(): Account[] {
     { code: '6423', name: 'Chi phí đồ dùng văn phòng', category: 'EXPENSE', normalSide: 'DEBIT', parentCode: '642', isDetail: true },
     { code: '6424', name: 'Chi phí khấu hao TSCĐ quản lý', category: 'EXPENSE', normalSide: 'DEBIT', parentCode: '642', isDetail: true },
     { code: '6425', name: 'Thuế, phí và lệ phí', category: 'EXPENSE', normalSide: 'DEBIT', parentCode: '642', isDetail: true },
+    { code: '6426', name: 'Chi phí dự phòng', category: 'EXPENSE', normalSide: 'DEBIT', parentCode: '642', isDetail: true },
     { code: '6427', name: 'Chi phí dịch vụ mua ngoài (quản lý)', category: 'EXPENSE', normalSide: 'DEBIT', parentCode: '642', isDetail: true },
     { code: '6428', name: 'Chi phí bằng tiền khác (quản lý)', category: 'EXPENSE', normalSide: 'DEBIT', parentCode: '642', isDetail: true },
 

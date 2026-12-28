@@ -40,26 +40,70 @@
   background: #94a3b8;
 }
 
-/* Print styling for Vietnamese accounting books & financial statements */
+.print-only-voucher {
+  display: none;
+}
+
+/* Print styling for Vietnamese accounting books, financial statements & single vouchers */
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  html,
+  body,
+  #root,
+  .app-shell,
+  .overflow-hidden,
+  .overflow-x-auto,
+  .overflow-y-auto {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
   aside,
   header,
   .no-print {
     display: none !important;
   }
+
   main {
     margin: 0 !important;
     padding: 0 !important;
     overflow: visible !important;
   }
+
   body {
-    background: #ffffff !important;
     font-size: 11px !important;
   }
+
   table {
     page-break-inside: auto;
   }
+
+  thead {
+    display: table-header-group;
+  }
+
   tr {
     page-break-inside: avoid;
+  }
+
+  .print-signatures {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* When printing a single voucher from VoucherModal, hide the background app shell */
+  body.printing-voucher .app-shell,
+  body.printing-voucher .voucher-modal-chrome {
+    display: none !important;
+  }
+
+  body.printing-voucher .print-only-voucher {
+    display: block !important;
   }
 }

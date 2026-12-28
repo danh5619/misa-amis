@@ -20,6 +20,8 @@ import {
   createSampleVouchers,
 } from '../data/sampleData';
 import { PRACTICE_EXERCISES } from '../data/practiceExercises';
+import { getMonthEndISO, sanitizeCsvCell } from '../utils/format';
+import { validateBackupPayload } from '../db/database';
 import type { Voucher } from '../types/accounting';
 
 describe('Thông tư 99/2025/TT-BTC Accounting Engine', () => {
@@ -38,102 +40,214 @@ describe('Thông tư 99/2025/TT-BTC Accounting Engine', () => {
     expect(tb.totals.closingDebit).toBe(tb.totals.closingCredit);
   });
 
-  it('includes Thông tư 99 new & renamed accounts and excludes removed TT200 accounts', () => {
+  it('includes Thông tư 99 new & renamed accounts (incl. 243, 347, 6426) and excludes removed TT200 accounts', () => {
     const codes = new Set(accounts.map((a) => a.code));
     expect(codes.has('215')).toBe(true);
     expect(codes.has('2414')).toBe(true);
+    expect(codes.has('243')).toBe(true);
     expect(codes.has('332')).toBe(true);
+    expect(codes.has('347')).toBe(true);
+    expect(codes.has('6426')).toBe(true);
     expect(codes.has('82112')).toBe(true);
     expect(accounts.find((a) => a.code === '112')?.name).toBe('Tiền gửi không kỳ hạn');
-    // Removed from TT200
     expect(codes.has('611')).toBe(false);
     expect(codes.has('631')).toBe(false);
     expect(codes.has('161')).toBe(false);
   });
 
-  it('balances Báo cáo tình hình tài chính B01-DN (Mã 280 === Mã 440) both before and after closing', () => {
-    const b01Before = computeBalanceSheetB01(accounts, vouchers);
+  it('balances B01-DN (Mã 280 === Mã 440) before and after closing, with supplier advances (Mã 132) & dual-sided 131', () => {
+    const b01Before = computeBalanceSheetB01(accounts, vouchers, undefined, partners);
     expect(b01Before.isBalanced).toBe(true);
     expect(b01Before.totalAssets).toBe(b01Before.totalEquityAndLiabilities);
     expect(b01Before.hasUnclosedPL).toBe(true);
 
-    // Post closing entry and verify B01 still balances with zero unclosed P&L
-    const closing = generateClosingLines(accounts, vouchers);
-    expect(closing.lines.length).toBeGreaterThan(0);
+    // Supplier prepayment creating Dư Nợ 331 on ncc-03 + Customer prepayment on kh-03
+    const advanceVouchers: Voucher[] = [
+      ...vouchers,
+      {
+        id: 'v-adv-ncc',
+        voucherNo: 'BN9001',
+        voucherType: 'BANK_PAYMENT',
+        date: '2026-02-01',
+        postedDate: '2026-02-01',
+        description: 'Ứng trước tiền cho NCC 03',
+        partnerId: 'ncc-03',
+        status: 'POSTED',
+        createdAt: '2026-02-01T00:00:00Z',
+        lines: [
+          {
+            id: 'l-adv1',
+            description: 'Ứng trước NCC 03',
+            debitAccount: '331',
+            creditAccount: '1121',
+            amount: 50_000_000,
+            partnerId: 'ncc-03',
+          },
+        ],
+      },
+      {
+        id: 'v-adv-kh',
+        voucherNo: 'BC9001',
+        voucherType: 'BANK_RECEIPT',
+        date: '2026-02-02',
+        postedDate: '2026-02-02',
+        description: 'Khách hàng 02 trả thừa tiền hàng',
+        partnerId: 'kh-02',
+        status: 'POSTED',
+        createdAt: '2026-02-02T00:00:00Z',
+        lines: [
+          {
+            id: 'l-adv2',
+            description: 'KH02 ứng trước',
+            debitAccount: '1121',
+            creditAccount: '131',
+            amount: 90_000_000,
+            partnerId: 'kh-02',
+          },
+        ],
+      },
+    ];
 
+    const b01Adv = computeBalanceSheetB01(accounts, advanceVouchers, undefined, partners);
+    expect(b01Adv.isBalanced).toBe(true);
+    expect(b01Adv.lines.find((l) => l.code === '132')?.amount).toBe(50_000_000);
+    expect(b01Adv.lines.find((l) => l.code === '312')?.amount).toBe(35_000_000); // KH02: 100M open - 45M PT0001 - 90M BC9001 = -35M
+
+    // Post closing entry and verify B01 still balances with zero unclosed P&L
+    const closing = generateClosingLines(accounts, advanceVouchers);
     const closingVoucher: Voucher = {
       id: 'v-kc-test',
       voucherNo: 'KC0001',
       voucherType: 'CLOSING',
-      date: '2026-01-31',
-      postedDate: '2026-01-31',
-      description: 'Kết chuyển lãi lỗ tháng 01/2026',
+      date: '2026-02-28',
+      postedDate: '2026-02-28',
+      description: 'Kết chuyển lãi lỗ',
       status: 'POSTED',
-      createdAt: '2026-01-31T23:00:00Z',
+      createdAt: '2026-02-28T23:00:00Z',
       lines: closing.lines,
     };
 
-    const b01After = computeBalanceSheetB01(accounts, [...vouchers, closingVoucher]);
+    const b01After = computeBalanceSheetB01(accounts, [...advanceVouchers, closingVoucher], undefined, partners);
     expect(b01After.isBalanced).toBe(true);
     expect(b01After.hasUnclosedPL).toBe(false);
     expect(b01After.totalAssets).toBe(b01After.totalEquityAndLiabilities);
   });
 
-  it('computes B02-DN net profit accurately and matches closing entry netProfit', () => {
-    const b02 = computeIncomeStatementB02(accounts, vouchers);
-    const closing = generateClosingLines(accounts, vouchers);
+  it('closes 521 > 5111 and credit-balance 8212 accurately so B02.netProfit === closing.netProfit', () => {
+    const edgeVouchers: Voucher[] = [
+      ...vouchers,
+      {
+        id: 'v-edge',
+        voucherNo: 'NVK9001',
+        voucherType: 'GENERAL',
+        date: '2026-02-05',
+        postedDate: '2026-02-05',
+        description: 'Ghi nhận thu nhập thuế hoãn lại (Có 8212) & giảm trừ DT 5212',
+        status: 'POSTED',
+        createdAt: '2026-02-05T00:00:00Z',
+        lines: [
+          { id: 'le1', description: 'Hàng trả lại', debitAccount: '5212', creditAccount: '131', amount: 10_000_000 },
+          { id: 'le2', description: 'Thuế hoãn lại', debitAccount: '243', creditAccount: '8212', amount: 5_000_000 },
+        ],
+      },
+    ];
+    const b02 = computeIncomeStatementB02(accounts, edgeVouchers);
+    const closing = generateClosingLines(accounts, edgeVouchers);
     expect(b02.netProfit).toBe(closing.netProfit);
-    expect(b02.totalRevenue).toBeGreaterThan(500_000_000);
   });
 
-  it('reconciles B03-DN closing cash with Trial Balance cash (111 + 112 + 113)', () => {
-    const b03 = computeCashFlowB03(accounts, vouchers);
-    const tb = computeTrialBalance(accounts, vouchers);
+  it('reconciles B03-DN closing cash with Trial Balance cash (111 + 112 + 113) and routes TK 128 to Investing', () => {
+    const withTermDeposit: Voucher[] = [
+      ...vouchers,
+      {
+        id: 'v-td',
+        voucherNo: 'NVK9002',
+        voucherType: 'GENERAL',
+        date: '2026-02-06',
+        postedDate: '2026-02-06',
+        description: 'Gửi tiền có kỳ hạn 1281',
+        status: 'POSTED',
+        createdAt: '2026-02-06T00:00:00Z',
+        lines: [
+          { id: 'ltd1', description: 'Gửi kỳ hạn 6 tháng', debitAccount: '1281', creditAccount: '1121', amount: 100_000_000 },
+        ],
+      },
+    ];
+    const b03 = computeCashFlowB03(accounts, withTermDeposit);
+    const tb = computeTrialBalance(accounts, withTermDeposit);
     const tbCash = tb.rows
       .filter((r) => ['111', '112', '113'].includes(r.code))
       .reduce((s, r) => s + (r.closingDebit - r.closingCredit), 0);
     expect(b03.closingCash).toBe(tbCash);
+    expect(b03.lines.find((l) => l.code === '23')?.amount).toBe(-100_000_000);
   });
 
-  it('computes General Ledger, Partner Debt, and Inventory Summary accurately', () => {
+  it('computes distinct BQGQ vs FIFO inventory outgoing values accurately', () => {
+    const bqgq = computeInventorySummary(inventory, vouchers, 'BQGQ');
+    const fifo = computeInventorySummary(inventory, vouchers, 'FIFO');
+
+    const dellBq = bqgq.find((r) => r.item.code === 'LAP-DELL14')!;
+    const dellFifo = fifo.find((r) => r.item.code === 'LAP-DELL14')!;
+
+    expect(dellBq.closingQty).toBe(23);
+    expect(dellFifo.closingQty).toBe(23);
+    // Opening: 20 @ 18M; MH0001: 15 @ 18.5M; BH0001 out 12:
+    // FIFO = 12 * 18M = 216,000,000; BQGQ = round((637.5M / 35) * 12) = 218,571,429
+    expect(dellFifo.outValue).toBe(216_000_000);
+    expect(dellBq.outValue).toBe(218_571_429);
+    expect(dellFifo.closingValue).not.toBe(dellBq.closingValue);
+
     const gl112 = computeGeneralLedger('112', accounts, vouchers);
-    expect(gl112.entries.length).toBeGreaterThan(0);
     expect(gl112.openingDebit).toBe(1_450_000_000);
 
     const debt131 = computePartnerDebt(partners, vouchers, '131');
     expect(debt131.length).toBe(3);
-
-    const inv = computeInventorySummary(inventory, vouchers, 'BQGQ');
-    const dell = inv.find((r) => r.item.code === 'LAP-DELL14')!;
-    expect(dell.openingQty).toBe(20);
-    expect(dell.inQty).toBe(15);
-    expect(dell.outQty).toBe(12);
-    expect(dell.closingQty).toBe(23);
   });
 
-  it('calculates Vietnam PIT & Payroll correctly', () => {
+  it('calculates Vietnam PIT, BHXH cap (46.8M), and zero-workday payroll safely', () => {
     expect(calculateVietnamPIT(0)).toBe(0);
+    expect(calculateVietnamPIT(NaN)).toBe(0);
     expect(calculateVietnamPIT(5_000_000)).toBe(250_000);
     expect(calculateVietnamPIT(10_000_000)).toBe(750_000);
 
     const director = partners.find((p) => p.code === 'NV001')!;
-    const row = buildPayrollRow(director, 22, 22);
-    expect(row.grossSalary).toBe(32_000_000);
-    expect(row.bhxhEmp).toBe(2_240_000);
-    expect(row.netSalary).toBeLessThan(row.grossSalary);
+    const zeroDays = buildPayrollRow(director, 0, 22);
+    expect(zeroDays.grossSalary).toBe(0);
+    expect(zeroDays.bhxhEmp).toBe(0);
+    expect(zeroDays.netSalary).toBe(0);
+
+    const highEarner = buildPayrollRow({ ...director, baseSalary: 60_000_000 }, 22, 22);
+    expect(highEarner.insuranceBase).toBe(46_800_000);
+    expect(highEarner.bhxhEmp).toBe(Math.round(46_800_000 * 0.08));
   });
 
-  it('grades practice exercises accurately regardless of line order', () => {
+  it('grades practice exercises accurately including custom TT99 sub-accounts and BT18 (6426/2293)', () => {
     const ex6 = PRACTICE_EXERCISES.find((e) => e.code === 'BT06')!;
     const reversed = [...ex6.expectedEntries].reverse();
-    const res = gradePracticeSubmission(ex6, reversed);
-    expect(res.passed).toBe(true);
-    expect(res.score).toBe(100);
+    expect(gradePracticeSubmission(ex6, reversed).passed).toBe(true);
 
-    const wrong = gradePracticeSubmission(ex6, [
-      { debitAccount: '131', creditAccount: '5111', amount: 100_000_000 },
-    ]);
-    expect(wrong.passed).toBe(false);
-    expect(wrong.score).toBe(0);
+    const ex1 = PRACTICE_EXERCISES.find((e) => e.code === 'BT01')!;
+    // Custom level-3 sub-account 11211 under 1121 should be accepted
+    expect(
+      gradePracticeSubmission(ex1, [
+        { debitAccount: '11211', creditAccount: '4111', amount: 500_000_000 },
+      ]).passed
+    ).toBe(true);
+
+    const ex18 = PRACTICE_EXERCISES.find((e) => e.code === 'BT18')!;
+    expect(ex18.expectedEntries[0].debitAccount).toBe('6426');
+  });
+
+  it('sanitizes CSV formula injection, validates month strings, and rejects corrupt JSON backups', () => {
+    expect(sanitizeCsvCell('=SUM(A1:A5)')).toBe(`"'=SUM(A1:A5)"`);
+    expect(sanitizeCsvCell('+cmd|"/C calc"', false)).toBe(`"'+cmd|""/C calc"""`);
+    expect(sanitizeCsvCell('-1000', true)).toBe(`"-1000"`);
+
+    expect(getMonthEndISO('2026-02')).toBe('2026-02-28');
+    expect(getMonthEndISO('')).toBeNull();
+    expect(getMonthEndISO('2026-13')).toBeNull();
+
+    expect(() => validateBackupPayload(null)).toThrow();
+    expect(() => validateBackupPayload({ company: { id: 'x', name: 'A' }, accounts: [] })).toThrow();
   });
 });

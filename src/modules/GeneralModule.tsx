@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Plus, RefreshCw, Lock, Unlock, ArrowRight } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
 import { generateClosingLines } from '../engine/accountingEngine';
@@ -26,8 +26,19 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
   } = useAccounting();
 
   const [tab, setTab] = useState<'vouchers' | 'closing'>('vouchers');
-  const [closingDate, setClosingDate] = useState('2026-01-31');
-  const [lockDate, setLockDate] = useState(company?.lockedUntil ?? '2026-01-31');
+  const fiscalYear = company?.fiscalYear ?? 2026;
+  const [closingDate, setClosingDate] = useState(`${fiscalYear}-12-31`);
+  const [lockDate, setLockDate] = useState(company?.lockedUntil ?? `${fiscalYear}-01-31`);
+
+  useEffect(() => {
+    setClosingDate(`${fiscalYear}-12-31`);
+  }, [fiscalYear]);
+
+  useEffect(() => {
+    if (company?.lockedUntil) {
+      setLockDate(company.lockedUntil);
+    }
+  }, [company?.lockedUntil]);
 
   const closingPreview = useMemo(
     () => generateClosingLines(accounts, vouchers, closingDate),
@@ -140,6 +151,7 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
           onEdit={onEditVoucher}
           onDelete={deleteVoucher}
           onToggleStatus={toggleVoucherStatus}
+          showTypeFilter
         />
       ) : (
         <div className="space-y-4 rounded-lg border border-gray-200 bg-white p-4 shadow-xs">

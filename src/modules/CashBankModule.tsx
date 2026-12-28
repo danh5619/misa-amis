@@ -183,12 +183,19 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
                 </td>
                 <td className="px-3.5 py-2 text-right num">{formatVND(openingBal)}</td>
               </tr>
-              {ledger.entries.map((row, i) => (
-                <tr key={i} className="hover:bg-gray-50">
-                  <td className="whitespace-nowrap px-3.5 py-2 num">{formatDateVN(row.postedDate)}</td>
-                  <td className="whitespace-nowrap px-3.5 py-2 font-mono font-semibold text-[#0075c0]">
-                    {row.voucherNo}
-                  </td>
+              {ledger.entries.map((row, i) => {
+                const srcVoucher = vouchers.find((v) => v.id === row.voucherId);
+                return (
+                  <tr key={`${row.voucherId}-${i}`} className="hover:bg-gray-50">
+                    <td className="whitespace-nowrap px-3.5 py-2 num">{formatDateVN(row.postedDate)}</td>
+                    <td className="whitespace-nowrap px-3.5 py-2">
+                      <button
+                        onClick={() => srcVoucher && onEditVoucher(srcVoucher)}
+                        className="font-mono font-semibold text-[#0075c0] hover:underline"
+                      >
+                        {row.voucherNo}
+                      </button>
+                    </td>
                   <td className="px-3.5 py-2 text-gray-800">{row.description}</td>
                   <td className="px-3.5 py-2 text-center font-mono text-gray-600">{row.contraAccount}</td>
                   <td className="px-3.5 py-2 text-right font-medium text-emerald-700 num">
@@ -197,11 +204,12 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
                   <td className="px-3.5 py-2 text-right font-medium text-rose-600 num">
                     {row.credit ? formatVND(row.credit) : '—'}
                   </td>
-                  <td className="px-3.5 py-2 text-right font-semibold text-gray-900 num">
-                    {formatVND(row.runningDebit - row.runningCredit)}
-                  </td>
-                </tr>
-              ))}
+                    <td className="px-3.5 py-2 text-right font-semibold text-gray-900 num">
+                      {formatVND(row.runningDebit - row.runningCredit)}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
             <tfoot className="border-t border-gray-200 bg-[#f8f9fb] font-bold">
               <tr>
