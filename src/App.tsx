@@ -4,6 +4,7 @@ import { AccountingProvider, useAccounting } from './context/AccountingContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
 import { VoucherModal } from './components/VoucherModal';
+import { AdvanceSettlementModal } from './components/AdvanceSettlementModal';
 import { DashboardModule } from './modules/DashboardModule';
 import { CashBankModule } from './modules/CashBankModule';
 import { TradeModule } from './modules/TradeModule';
@@ -30,7 +31,16 @@ const AppWorkspace: React.FC = () => {
     prefillLines?: JournalLine[];
   }>({ open: false });
 
+  const [advanceModalState, setAdvanceModalState] = useState<{
+    open: boolean;
+    employeeId?: string;
+  }>({ open: false });
+
   const openCreateVoucher = (type: VoucherType) => {
+    if (type === 'ADVANCE_SETTLEMENT') {
+      setAdvanceModalState({ open: true });
+      return;
+    }
     setVoucherModalState({ open: true, voucher: null, defaultType: type });
   };
 
@@ -145,6 +155,9 @@ const AppWorkspace: React.FC = () => {
           <GeneralModule
             onCreateVoucher={openCreateVoucher}
             onEditVoucher={openEditVoucher}
+            onOpenAdvanceSettlement={(employeeId) =>
+              setAdvanceModalState({ open: true, employeeId })
+            }
           />
         )}
         {activeModule === 'reports' && <ReportsModule onEditVoucher={openEditVoucher} />}
@@ -162,6 +175,13 @@ const AppWorkspace: React.FC = () => {
           prefillDescription={voucherModalState.prefillDescription}
           prefillLines={voucherModalState.prefillLines}
           onClose={() => setVoucherModalState({ open: false })}
+        />
+      )}
+
+      {advanceModalState.open && (
+        <AdvanceSettlementModal
+          initialEmployeeId={advanceModalState.employeeId}
+          onClose={() => setAdvanceModalState({ open: false })}
         />
       )}
     </>

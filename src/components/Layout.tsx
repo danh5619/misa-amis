@@ -241,6 +241,7 @@ export const Layout: React.FC<LayoutProps> = ({
                       { type: 'SALE' as VoucherType, label: 'Chứng từ bán hàng (BH)' },
                       { type: 'INVENTORY_IN' as VoucherType, label: 'Phiếu nhập kho (NK)' },
                       { type: 'INVENTORY_OUT' as VoucherType, label: 'Phiếu xuất kho (XK)' },
+                      { type: 'ADVANCE_SETTLEMENT' as VoucherType, label: 'Quyết toán tạm ứng (QTTU)' },
                       { type: 'GENERAL' as VoucherType, label: 'Chứng từ nghiệp vụ khác (NVK)' },
                     ].map((opt) => (
                       <button

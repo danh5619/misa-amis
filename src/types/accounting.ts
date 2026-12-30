@@ -105,7 +105,47 @@ export type VoucherType =
   | 'PAYROLL' // TL - Hạch toán tiền lương & BH
   | 'TAX' // TH - Khấu trừ / Nộp thuế GTGT, TNDN
   | 'CLOSING' // KC - Kết chuyển lãi lỗ cuối kỳ
+  | 'ADVANCE_SETTLEMENT' // QTTU - Quyết toán tạm ứng (MISA Tổng hợp)
   | 'GENERAL'; // NVK - Chứng từ nghiệp vụ khác
+
+export type DocumentKind =
+  | 'VAT_INVOICE' // Hóa đơn GTGT khấu trừ
+  | 'SALES_INVOICE' // Hóa đơn bán hàng thông thường
+  | 'BILL_RECEIPT' // Bill / Vé máy bay / Biên lai khách sạn / Taxi
+  | 'DELIVERY_NOTE' // Phiếu giao hàng / Biên bản nghiệm thu
+  | 'ADVANCE_REQUEST' // Giấy đề nghị tạm ứng / Quyết định công tác
+  | 'CONTRACT'; // Hợp đồng / Báo giá
+
+export interface AttachedDocument {
+  id: string;
+  kind: DocumentKind;
+  docSeries?: string;
+  docNo: string;
+  docDate: string;
+  vendorName: string;
+  vendorTaxCode?: string;
+  direction: 'IN' | 'OUT';
+  netAmount: number;
+  vatRate: number;
+  vatAmount: number;
+  totalAmount: number;
+  expenseAccount?: string;
+  note?: string;
+}
+
+export type SettlementPeriodMode = 'SAME_PERIOD' | 'CROSS_PERIOD_ACCRUAL' | 'CROSS_PERIOD_INVOICE';
+
+export interface AdvanceSettlementMeta {
+  employeeId: string;
+  employeeName: string;
+  periodMode: SettlementPeriodMode;
+  advanceAmount: number;
+  settledExpenseTotal: number;
+  accruedPriorAmount?: number; // Số đã trích trước trên TK 335 kỳ trước (nếu khác kỳ)
+  refundAmount: number; // Tiền nhân viên hoàn lại (>0)
+  additionalPayAmount: number; // Tiền công ty chi bổ sung (>0)
+  settlementMethodAccount: '1111' | '1121';
+}
 
 export interface JournalLine {
   id: string;
@@ -146,6 +186,8 @@ export interface Voucher {
   status: 'POSTED' | 'DRAFT';
   lines: JournalLine[];
   invoice?: InvoiceMeta;
+  attachments?: AttachedDocument[];
+  advanceSettlement?: AdvanceSettlementMeta;
   createdAt: string;
 }
 

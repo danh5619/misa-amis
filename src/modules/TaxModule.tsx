@@ -21,33 +21,62 @@ export const TaxModule: React.FC<TaxModuleProps> = ({ onEditVoucher }) => {
     setToDate(`${fiscalYear}-12-31`);
   }, [fiscalYear]);
 
-  const invoicesIn = useMemo(
-    () =>
-      vouchers
-        .filter(
-          (v) =>
-            v.status === 'POSTED' &&
-            v.invoice?.direction === 'IN' &&
-            v.postedDate >= fromDate &&
-            v.postedDate <= toDate
-        )
-        .map((v) => ({ voucher: v, inv: v.invoice! })),
-    [vouchers, fromDate, toDate]
-  );
+  const collectInvoices = (direction: 'IN' | 'OUT') => {
+    const result: {
+      key: string;
+      voucher: Voucher;
+      inv: {
+        invoiceSeries: string;
+        invoiceNo: string;
+        invoiceDate: string;
+        partnerName: string;
+        taxCode: string;
+        goodsAmount: number;
+        vatRate: number;
+        vatAmount: number;
+      };
+    }[] = [];
 
-  const invoicesOut = useMemo(
-    () =>
-      vouchers
-        .filter(
-          (v) =>
-            v.status === 'POSTED' &&
-            v.invoice?.direction === 'OUT' &&
-            v.postedDate >= fromDate &&
-            v.postedDate <= toDate
-        )
-        .map((v) => ({ voucher: v, inv: v.invoice! })),
-    [vouchers, fromDate, toDate]
-  );
+    for (const v of vouchers) {
+      if (v.status !== 'POSTED' || v.postedDate < fromDate || v.postedDate > toDate) continue;
+      const seenDocNos = new Set<string>();
+
+      if (v.invoice && v.invoice.direction === direction) {
+        seenDocNos.add(v.invoice.invoiceNo);
+        result.push({
+          key: `${v.id}-main`,
+          voucher: v,
+          inv: v.invoice,
+        });
+      }
+
+      if (v.attachments?.length) {
+        for (const att of v.attachments) {
+          if (att.kind !== 'VAT_INVOICE' || att.direction !== direction) continue;
+          if (att.docNo && seenDocNos.has(att.docNo)) continue;
+          seenDocNos.add(att.docNo);
+          result.push({
+            key: `${v.id}-${att.id}`,
+            voucher: v,
+            inv: {
+              invoiceSeries: att.docSeries || '1C26',
+              invoiceNo: att.docNo,
+              invoiceDate: att.docDate,
+              partnerName: att.vendorName || v.partnerName || v.description,
+              taxCode: att.vendorTaxCode || '',
+              goodsAmount: att.netAmount,
+              vatRate: att.vatRate,
+              vatAmount: att.vatAmount,
+            },
+          });
+        }
+      }
+    }
+    return result;
+  };
+
+  const invoicesIn = useMemo(() => collectInvoices('IN'), [vouchers, fromDate, toDate]);
+  const invoicesOut = useMemo(() => collectInvoices('OUT'), [vouchers, fromDate, toDate]);
 
   const tb = useMemo(
     () => computeTrialBalance(accounts, vouchers, fromDate, toDate),
@@ -322,8 +351,8 @@ export const TaxModule: React.FC<TaxModuleProps> = ({ onEditVoucher }) => {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {(tab === 'in' ? invoicesIn : invoicesOut).map(({ voucher, inv }) => (
-                <tr key={voucher.id} className="hover:bg-gray-50">
+              {(tab === 'in' ? invoicesIn : invoicesOut).map(({ key, voucher, inv }) => (
+                <tr key={key} className="hover:bg-gray-50">
                   <td className="px-3 py-2">
                     <button
                       onClick={() => onEditVoucher?.(voucher)}

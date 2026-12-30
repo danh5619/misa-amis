@@ -4,7 +4,7 @@
 
 - **100% lưu cục bộ trên trình duyệt (IndexedDB)** + hỗ trợ **Xuất / Nhập file sao lưu JSON**.
 - **Deploy miễn phí lên Vercel / GitHub Pages** không cần server hay database ngoài.
-- Tích hợp sẵn **Dữ liệu Công ty mẫu 2026 (cân đối 100%)** và **18 Bài tập thực hành tự động chấm định khoản Nợ/Có**.
+- Tích hợp sẵn **Dữ liệu Công ty mẫu Thương mại & Dịch vụ 2026 (cân đối 100%, 22 đối tượng, 20 chứng từ kèm Hóa đơn/Bill)** và **26 Bài tập thực hành tự động chấm định khoản Nợ/Có**.
 
 ---
 
@@ -19,7 +19,7 @@
 7. **Thuế GTGT:** Bảng kê hóa đơn mua vào / bán ra, Tờ khai `01/GTGT` và nút **Khấu trừ thuế GTGT cuối kỳ** (`Nợ 33311 / Có 1331`).
 8. **TSCĐ & CCDC:** Ghi tăng, theo dõi giá trị còn lại, tự động trích khấu hao (`214`) / phân bổ (`242`) theo tháng.
 9. **Tiền lương & Bảo hiểm:** Bảng lương tự động tính BHXH/BHYT/BHTN/KPCĐ (NLĐ 10,5% • DN 23,5%), Thuế TNCN lũy tiến 7 bậc và hạch toán vào sổ cái (`334`, `338`, `3335`).
-10. **Tổng hợp:** Chứng từ nghiệp vụ khác (`NVK`), **Kết chuyển lãi lỗ cuối kỳ** (`5xx, 6xx, 7xx, 8xx → 911 → 4212`), Khóa sổ kỳ kế toán.
+10. **Tổng hợp:** Chứng từ nghiệp vụ khác (`NVK`), **Quyết toán tạm ứng & Chi phí công tác (`QTTU`)** (bắt buộc Hóa đơn/Bill, hỗ trợ hạch toán **Cùng kỳ** & **Khác kỳ qua TK 335**, tự động **Hoàn ứng & Ghi sổ**), **Kết chuyển lãi lỗ cuối kỳ** (`5xx, 6xx, 7xx, 8xx → 911 → 4212`), Khóa sổ kỳ kế toán.
 11. **Báo cáo tài chính & Sổ sách (TT99/2025/TT-BTC):**
     - `B01-DN`: **Báo cáo tình hình tài chính** (tên mới thay Bảng cân đối kế toán, cân đối Mã 280 = Mã 440).
     - `B02-DN`: Báo cáo kết quả hoạt động kinh doanh.
@@ -28,7 +28,7 @@
     - `S03a-DN`: Sổ nhật ký chung & `S03b-DN`: Sổ cái tài khoản.
     - Hỗ trợ **In / Lưu PDF** và **Xuất Excel (CSV)**.
 12. **Danh mục:** Hệ thống tài khoản Phụ lục II TT99 (có sẵn TK mới `215`, `2414`, `332`, `82111`, `82112`, cho phép tự mở tiết khoản), Khách hàng, Nhà cung cấp, Nhân viên, Vật tư & Ngân hàng.
-13. **Thực hành định khoản:** 18 tình huống thực tế (Cơ bản, Trung bình, Nâng cao, Điểm mới TT99/2025), tự động chấm điểm, giải thích pháp lý và cho phép ghi thẳng vào sổ.
+13. **Thực hành định khoản:** 26 tình huống thực tế thuần Thương mại & Dịch vụ (Cơ bản, Trung bình, Nâng cao, Công tác phí cùng/khác kỳ, Quyết toán tạm ứng, Điểm mới TT99/2025), tự động chấm điểm, giải thích pháp lý và cho phép ghi thẳng vào sổ.
 
 ---
 

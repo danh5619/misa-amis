@@ -1,4 +1,4 @@
-import type { VoucherType } from '../types/accounting';
+import type { DocumentKind, VoucherType } from '../types/accounting';
 
 export function formatVND(amount: number): string {
   if (!Number.isFinite(amount)) return '0';
@@ -63,7 +63,17 @@ export const VOUCHER_META: Record<VoucherType, { prefix: string; label: string; 
   PAYROLL: { prefix: 'TL', label: 'Hạch toán lương & BH', color: 'bg-fuchsia-100 text-fuchsia-800' },
   TAX: { prefix: 'TH', label: 'Khấu trừ / Nộp thuế', color: 'bg-yellow-100 text-yellow-800' },
   CLOSING: { prefix: 'KC', label: 'Kết chuyển lãi lỗ', color: 'bg-violet-100 text-violet-800' },
+  ADVANCE_SETTLEMENT: { prefix: 'QTTU', label: 'Quyết toán tạm ứng', color: 'bg-emerald-100 text-emerald-900' },
   GENERAL: { prefix: 'NVK', label: 'Chứng từ nghiệp vụ khác', color: 'bg-slate-100 text-slate-800' },
+};
+
+export const DOCUMENT_KIND_LABELS: Record<DocumentKind, string> = {
+  VAT_INVOICE: 'Hóa đơn GTGT',
+  SALES_INVOICE: 'Hóa đơn bán hàng',
+  BILL_RECEIPT: 'Bill / Vé / Biên lai',
+  DELIVERY_NOTE: 'Phiếu giao hàng / Nghiệm thu',
+  ADVANCE_REQUEST: 'Đề nghị tạm ứng / QĐ công tác',
+  CONTRACT: 'Hợp đồng / Phụ lục',
 };
 
 export function getNextVoucherNo(voucherType: VoucherType, existingNos: string[]): string {

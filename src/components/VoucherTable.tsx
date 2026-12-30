@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Search, Edit3, Trash2, CheckCircle, PauseCircle } from 'lucide-react';
+import { Search, Edit3, Trash2, CheckCircle, PauseCircle, Paperclip } from 'lucide-react';
 import type { Voucher, VoucherType } from '../types/accounting';
 import { formatDateVN, formatVND, VOUCHER_META } from '../utils/format';
 
@@ -156,8 +156,16 @@ export const VoucherTable: React.FC<VoucherTableProps> = ({
                         {meta.label}
                       </span>
                     </td>
-                    <td className="max-w-xs truncate px-3.5 py-2.5 font-medium text-gray-800" title={v.description}>
-                      {v.description}
+                    <td className="max-w-xs px-3.5 py-2.5 font-medium text-gray-800" title={v.description}>
+                      <div className="truncate">{v.description}</div>
+                      {(v.invoice || (v.attachments && v.attachments.length > 0)) && (
+                        <div className="mt-0.5 inline-flex items-center gap-1 rounded bg-blue-50 px-1.5 py-0.5 text-[10.5px] font-medium text-blue-700">
+                          <Paperclip className="h-3 w-3" />
+                          {v.attachments && v.attachments.length > 0
+                            ? `${v.attachments.length} HĐ/Bill đính kèm`
+                            : `HĐ ${v.invoice?.invoiceNo}`}
+                        </div>
+                      )}
                     </td>
                     <td className="max-w-[170px] truncate px-3.5 py-2.5 text-gray-600" title={v.partnerName}>
                       {v.partnerName || '—'}

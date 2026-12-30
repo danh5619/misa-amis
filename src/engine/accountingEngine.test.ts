@@ -4,11 +4,13 @@ import {
   calculateVietnamPIT,
   computeBalanceSheetB01,
   computeCashFlowB03,
+  computeEmployeeAdvances,
   computeGeneralLedger,
   computeIncomeStatementB02,
   computeInventorySummary,
   computePartnerDebt,
   computeTrialBalance,
+  computeVoucherNetImpact,
   generateClosingLines,
   gradePracticeSubmission,
 } from './accountingEngine';
@@ -201,7 +203,52 @@ describe('Thông tư 99/2025/TT-BTC Accounting Engine', () => {
     expect(gl112.openingDebit).toBe(1_450_000_000);
 
     const debt131 = computePartnerDebt(partners, vouchers, '131');
-    expect(debt131.length).toBe(3);
+    expect(debt131.length).toBe(7);
+  });
+
+  it('nets/cancels out debit & credit balances on intermediate accounts (141, 335, parent accounts) and tracks employee advances', () => {
+    // 1. Same-account transfer & intermediate account cancellation
+    const impacts = computeVoucherNetImpact([
+      { id: '1', description: 'Chuyển nội bộ VCB->TCB', debitAccount: '1121', creditAccount: '1121', amount: 50_000_000 },
+      { id: '2', description: 'Tạm ứng', debitAccount: '141', creditAccount: '1111', amount: 15_000_000 },
+      { id: '3', description: 'Quyết toán hết', debitAccount: '6417', creditAccount: '141', amount: 15_000_000 },
+    ]);
+    expect(impacts.find((i) => i.accountCode === '1121')?.isCancelledOut).toBe(true);
+    expect(impacts.find((i) => i.accountCode === '141')?.isCancelledOut).toBe(true);
+    expect(impacts.find((i) => i.accountCode === '141')?.netDebit).toBe(0);
+    expect(impacts.find((i) => i.accountCode === '141')?.netCredit).toBe(0);
+
+    // 2. Parent account netting in Trial Balance (e.g., 4211 credit + 4212 debit net cleanly on 421)
+    const lossVoucher: Voucher = {
+      id: 'v-loss',
+      voucherNo: 'NVK8888',
+      voucherType: 'GENERAL',
+      date: '2026-02-01',
+      postedDate: '2026-02-01',
+      description: 'Test lỗ 4212',
+      status: 'POSTED',
+      createdAt: '2026-02-01T00:00:00Z',
+      lines: [{ id: 'll1', description: 'Lỗ kỳ này', debitAccount: '4212', creditAccount: '911', amount: 25_000_000 }],
+    };
+    const tb = computeTrialBalance(accounts, [...vouchers, lossVoucher]);
+    const row421 = tb.rows.find((r) => r.code === '421')!;
+    expect(row421.closingDebit).toBe(0);
+    expect(row421.closingCredit).toBe(400_000_000); // 525M - 100M(NVK0001) - 25M(loss) = 400M net Credit
+
+    // 3. Employee advances: NV003 (same-period settled = 0), NV006 (cross-period draft QTTU0003 -> 0 once posted)
+    const advBefore = computeEmployeeAdvances(partners, vouchers);
+    expect(advBefore.find((e) => e.employeeId === 'nv-03')?.remainingAdvance).toBe(0);
+    const nv6Before = advBefore.find((e) => e.employeeId === 'nv-06')!;
+    expect(nv6Before.remainingAdvance).toBe(12_000_000);
+    expect(nv6Before.accruedUnsettled335).toBe(8_500_000);
+
+    const postedAll = vouchers.map((v) =>
+      v.voucherNo === 'QTTU0003' ? { ...v, status: 'POSTED' as const } : v
+    );
+    const advAfter = computeEmployeeAdvances(partners, postedAll);
+    const nv6After = advAfter.find((e) => e.employeeId === 'nv-06')!;
+    expect(nv6After.remainingAdvance).toBe(0);
+    expect(nv6After.accruedUnsettled335).toBe(0);
   });
 
   it('calculates Vietnam PIT, BHXH cap (46.8M), and zero-workday payroll safely', () => {
@@ -236,6 +283,10 @@ describe('Thông tư 99/2025/TT-BTC Accounting Engine', () => {
 
     const ex18 = PRACTICE_EXERCISES.find((e) => e.code === 'BT18')!;
     expect(ex18.expectedEntries[0].debitAccount).toBe('6426');
+
+    expect(PRACTICE_EXERCISES.length).toBe(26);
+    const ex25 = PRACTICE_EXERCISES.find((e) => e.code === 'BT25')!;
+    expect(gradePracticeSubmission(ex25, ex25.expectedEntries).passed).toBe(true);
   });
 
   it('sanitizes CSV formula injection, validates month strings, and rejects corrupt JSON backups', () => {

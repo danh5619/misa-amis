@@ -1,23 +1,39 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Plus, RefreshCw, Lock, Unlock, ArrowRight } from 'lucide-react';
+import {
+  BookOpen,
+  Plus,
+  RefreshCw,
+  Lock,
+  Unlock,
+  ArrowRight,
+  FileCheck2,
+  CheckCircle,
+  PauseCircle,
+  Paperclip,
+  Edit3,
+  Trash2,
+} from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
-import { generateClosingLines } from '../engine/accountingEngine';
+import { computeEmployeeAdvances, generateClosingLines } from '../engine/accountingEngine';
 import { VoucherTable } from '../components/VoucherTable';
-import { formatVND, todayISO } from '../utils/format';
+import { formatDateVN, formatVND, todayISO } from '../utils/format';
 import type { Voucher, VoucherType } from '../types/accounting';
 
 interface GeneralModuleProps {
   onCreateVoucher: (type: VoucherType) => void;
   onEditVoucher: (v: Voucher) => void;
+  onOpenAdvanceSettlement: (employeeId?: string) => void;
 }
 
 export const GeneralModule: React.FC<GeneralModuleProps> = ({
   onCreateVoucher,
   onEditVoucher,
+  onOpenAdvanceSettlement,
 }) => {
   const {
     company,
     accounts,
+    partners,
     vouchers,
     deleteVoucher,
     toggleVoucherStatus,
@@ -25,7 +41,7 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
     updateCompany,
   } = useAccounting();
 
-  const [tab, setTab] = useState<'vouchers' | 'closing'>('vouchers');
+  const [tab, setTab] = useState<'vouchers' | 'advances' | 'closing'>('vouchers');
   const fiscalYear = company?.fiscalYear ?? 2026;
   const [closingDate, setClosingDate] = useState(`${fiscalYear}-12-31`);
   const [lockDate, setLockDate] = useState(company?.lockedUntil ?? `${fiscalYear}-01-31`);
@@ -43,6 +59,16 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
   const closingPreview = useMemo(
     () => generateClosingLines(accounts, vouchers, closingDate),
     [accounts, vouchers, closingDate]
+  );
+
+  const empAdvances = useMemo(
+    () => computeEmployeeAdvances(partners, vouchers),
+    [partners, vouchers]
+  );
+
+  const settlementVouchers = useMemo(
+    () => vouchers.filter((v) => v.voucherType === 'ADVANCE_SETTLEMENT'),
+    [vouchers]
   );
 
   const handleLockToggle = async () => {
@@ -63,20 +89,26 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
           </div>
           <div>
             <h2 className="text-[19px] font-bold text-gray-900">
-              Phân hệ Tổng hợp — Chứng từ nghiệp vụ khác & Kết chuyển cuối kỳ
+              Phân hệ Tổng hợp — Chứng từ khác, Quyết toán tạm ứng & Kết chuyển
             </h2>
             <p className="text-[12px] text-gray-500">
-              Quản lý toàn bộ chứng từ, kết chuyển tự động doanh thu/chi phí qua TK 911 và khóa sổ kỳ kế toán
+              Quản lý chứng từ nghiệp vụ khác, Quyết toán tạm ứng công tác (Cùng kỳ / Khác kỳ + Hóa đơn/Bill + Ghi sổ hoàn ứng) & Kết chuyển 911
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => onCreateVoucher('GENERAL')}
+            onClick={() => onOpenAdvanceSettlement()}
             className="flex items-center gap-1.5 rounded-md bg-[#2ca01c] px-3.5 py-1.5 text-[13px] font-semibold text-white hover:bg-[#248a16]"
           >
-            <Plus className="h-4 w-4" /> Lập Chứng từ nghiệp vụ khác (NVK)
+            <FileCheck2 className="h-4 w-4" /> Quyết toán tạm ứng (QTTU)
+          </button>
+          <button
+            onClick={() => onCreateVoucher('GENERAL')}
+            className="flex items-center gap-1.5 rounded-md border border-[#2ca01c] bg-white px-3.5 py-1.5 text-[13px] font-semibold text-[#2ca01c] hover:bg-emerald-50"
+          >
+            <Plus className="h-4 w-4" /> Chứng từ nghiệp vụ khác (NVK)
           </button>
         </div>
       </div>
@@ -121,7 +153,7 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
       </div>
 
       {/* Sub-tabs */}
-      <div className="flex gap-1 border-b border-gray-200">
+      <div className="flex flex-wrap gap-1 border-b border-gray-200">
         <button
           onClick={() => setTab('vouchers')}
           className={`border-b-2 px-4 py-2 text-[13px] font-semibold ${
@@ -130,7 +162,18 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
               : 'border-transparent text-gray-500 hover:text-gray-800'
           }`}
         >
-          Tất cả chứng từ trong hệ thống ({vouchers.length})
+          Tất cả chứng từ ({vouchers.length})
+        </button>
+        <button
+          onClick={() => setTab('advances')}
+          className={`flex items-center gap-1.5 border-b-2 px-4 py-2 text-[13px] font-semibold ${
+            tab === 'advances'
+              ? 'border-[#2ca01c] text-[#2ca01c]'
+              : 'border-transparent text-gray-500 hover:text-gray-800'
+          }`}
+        >
+          <FileCheck2 className="h-3.5 w-3.5" />
+          Quyết toán tạm ứng & Công tác phí ({settlementVouchers.length})
         </button>
         <button
           onClick={() => setTab('closing')}
@@ -145,7 +188,7 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
         </button>
       </div>
 
-      {tab === 'vouchers' ? (
+      {tab === 'vouchers' && (
         <VoucherTable
           vouchers={vouchers}
           onEdit={onEditVoucher}
@@ -153,7 +196,210 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
           onToggleStatus={toggleVoucherStatus}
           showTypeFilter
         />
-      ) : (
+      )}
+
+      {tab === 'advances' && (
+        <div className="space-y-4">
+          {/* Employee TK 141 & 335 Tracker */}
+          <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 bg-[#f8f9fb] px-4 py-3">
+              <div>
+                <h3 className="text-[14px] font-bold text-gray-900">
+                  Theo dõi Tạm ứng (TK 141) & Chi phí công tác trích trước chờ HĐ (TK 335) theo Nhân viên
+                </h3>
+                <p className="text-[11.5px] text-gray-500">
+                  Khi nhân viên hoàn ứng & kế toán bấm <strong>Ghi sổ</strong> chứng từ Quyết toán tạm ứng, số dư TK 141 & TK 335 sẽ tự động triệt tiêu về 0.
+                </p>
+              </div>
+              <button
+                onClick={() => onCreateVoucher('CASH_PAYMENT')}
+                className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-[12px] font-semibold text-gray-700 hover:bg-gray-50"
+              >
+                + Chi tạm ứng mới (PC)
+              </button>
+            </div>
+            <table className="w-full border-collapse text-left text-[12.5px]">
+              <thead className="bg-[#f3f5f8] text-[11.5px] font-semibold uppercase text-gray-600">
+                <tr className="border-b border-gray-200">
+                  <th className="px-3.5 py-2.5">Mã NV</th>
+                  <th className="px-3.5 py-2.5">Họ và tên</th>
+                  <th className="px-3.5 py-2.5">Bộ phận</th>
+                  <th className="px-3.5 py-2.5 text-right">Đã tạm ứng (Nợ 141)</th>
+                  <th className="px-3.5 py-2.5 text-right">Đã quyết toán/hoàn (Có 141)</th>
+                  <th className="px-3.5 py-2.5 text-right">Còn phải quyết toán (Dư 141)</th>
+                  <th className="px-3.5 py-2.5 text-right">Trích trước chờ HĐ (TK 335)</th>
+                  <th className="px-3.5 py-2.5 text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {empAdvances.map((e) => (
+                  <tr key={e.employeeId} className="hover:bg-gray-50">
+                    <td className="px-3.5 py-2 font-mono font-bold text-[#0075c0]">{e.employeeCode}</td>
+                    <td className="px-3.5 py-2 font-medium text-gray-900">{e.employeeName}</td>
+                    <td className="px-3.5 py-2 text-gray-600">{e.department}</td>
+                    <td className="px-3.5 py-2 text-right num">{formatVND(e.totalAdvanced)}</td>
+                    <td className="px-3.5 py-2 text-right text-emerald-700 num">
+                      {formatVND(e.totalSettled)}
+                    </td>
+                    <td
+                      className={`px-3.5 py-2 text-right font-bold num ${
+                        e.remainingAdvance > 0 ? 'text-orange-600' : 'text-emerald-700'
+                      }`}
+                    >
+                      {e.remainingAdvance === 0 ? '0 (Đã tất toán)' : formatVND(e.remainingAdvance)}
+                    </td>
+                    <td className="px-3.5 py-2 text-right font-semibold text-purple-700 num">
+                      {e.accruedUnsettled335 > 0 ? formatVND(e.accruedUnsettled335) : '—'}
+                    </td>
+                    <td className="px-3.5 py-2 text-right">
+                      <button
+                        onClick={() => onOpenAdvanceSettlement(e.employeeId)}
+                        className="rounded bg-emerald-50 px-2.5 py-1 text-[11.5px] font-semibold text-[#2ca01c] ring-1 ring-emerald-200 hover:bg-emerald-100"
+                      >
+                        Quyết toán TU
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* List of Advance Settlement Vouchers with 1-click Ghi sổ / Bỏ ghi */}
+          <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-xs">
+            <div className="flex items-center justify-between border-b border-gray-200 bg-[#f8f9fb] px-4 py-3">
+              <h3 className="text-[14px] font-bold text-gray-900">
+                Danh sách Chứng từ Quyết toán tạm ứng (QTTU) — Kiểm tra Hóa đơn/Bill & Ghi sổ hoàn ứng
+              </h3>
+            </div>
+            <table className="w-full border-collapse text-left text-[12.5px]">
+              <thead className="bg-[#f3f5f8] text-[11.5px] font-semibold uppercase text-gray-600">
+                <tr className="border-b border-gray-200">
+                  <th className="px-3 py-2.5">Ngày HT</th>
+                  <th className="px-3 py-2.5">Số CT</th>
+                  <th className="px-3 py-2.5">Nhân viên & Diễn giải</th>
+                  <th className="px-3 py-2.5">Loại kỳ</th>
+                  <th className="px-3 py-2.5 text-center">HĐ / Bill</th>
+                  <th className="px-3 py-2.5 text-right">Hoàn ứng / Chi thêm</th>
+                  <th className="px-3 py-2.5 text-center">Trạng thái</th>
+                  <th className="px-3 py-2.5 text-right">Ghi sổ / Thao tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {settlementVouchers.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-8 text-center text-gray-400">
+                      Chưa có chứng từ quyết toán tạm ứng nào.
+                    </td>
+                  </tr>
+                ) : (
+                  settlementVouchers.map((v) => {
+                    const meta = v.advanceSettlement;
+                    const modeLabel =
+                      meta?.periodMode === 'SAME_PERIOD'
+                        ? { text: 'Cùng kỳ', cls: 'bg-emerald-100 text-emerald-800' }
+                        : meta?.periodMode === 'CROSS_PERIOD_ACCRUAL'
+                          ? { text: 'Khác kỳ (B1: 335)', cls: 'bg-purple-100 text-purple-800' }
+                          : { text: 'Khác kỳ (B2: HĐ về)', cls: 'bg-blue-100 text-blue-800' };
+
+                    return (
+                      <tr
+                        key={v.id}
+                        className={`hover:bg-emerald-50/40 ${
+                          v.status === 'DRAFT' ? 'bg-amber-50/50' : ''
+                        }`}
+                      >
+                        <td className="whitespace-nowrap px-3 py-2.5 num">{formatDateVN(v.postedDate)}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5">
+                          <button
+                            onClick={() => onEditVoucher(v)}
+                            className="font-mono font-bold text-[#0075c0] hover:underline"
+                          >
+                            {v.voucherNo}
+                          </button>
+                        </td>
+                        <td className="max-w-sm px-3 py-2.5">
+                          <div className="font-semibold text-gray-900">{v.partnerName || '—'}</div>
+                          <div className="truncate text-[11.5px] text-gray-600" title={v.description}>
+                            {v.description}
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5">
+                          <span className={`rounded px-2 py-0.5 text-[11px] font-semibold ${modeLabel.cls}`}>
+                            {modeLabel.text}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-center">
+                          <span className="inline-flex items-center gap-1 rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                            <Paperclip className="h-3 w-3" /> {v.attachments?.length ?? 0}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right num">
+                          {meta && meta.refundAmount > 0 ? (
+                            <span className="font-semibold text-emerald-700">
+                              Hoàn ứng: {formatVND(meta.refundAmount)}
+                            </span>
+                          ) : meta && meta.additionalPayAmount > 0 ? (
+                            <span className="font-semibold text-orange-700">
+                              Chi thêm: {formatVND(meta.additionalPayAmount)}
+                            </span>
+                          ) : (
+                            <span className="text-gray-400">—</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-center">
+                          {v.status === 'POSTED' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                              <CheckCircle className="h-3 w-3" /> Đã ghi sổ
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                              <PauseCircle className="h-3 w-3" /> Chờ ghi sổ
+                            </span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              onClick={() => void toggleVoucherStatus(v.id)}
+                              className={`rounded px-2.5 py-1 text-[11.5px] font-semibold ${
+                                v.status === 'DRAFT'
+                                  ? 'bg-[#2ca01c] text-white hover:bg-[#248a16]'
+                                  : 'border border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+                              }`}
+                            >
+                              {v.status === 'DRAFT' ? 'Ghi sổ ngay' : 'Bỏ ghi'}
+                            </button>
+                            <button
+                              onClick={() => onEditVoucher(v)}
+                              className="rounded p-1 text-blue-600 hover:bg-blue-50"
+                              title="Xem chi tiết / Hóa đơn đính kèm"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              onClick={() => {
+                                if (window.confirm(`Xóa chứng từ ${v.voucherNo}?`)) {
+                                  void deleteVoucher(v.id);
+                                }
+                              }}
+                              className="rounded p-1 text-rose-500 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'closing' && (
         <div className="space-y-4 rounded-lg border border-gray-200 bg-white p-4 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>

@@ -330,4 +330,153 @@ export const PRACTICE_EXERCISES: PracticeExercise[] = [
     ],
     suggestedVoucherType: 'GENERAL',
   },
+
+  // ===== NGHIỆP VỤ CÔNG TY THƯƠNG MẠI & DỊCH VỤ + CÔNG TÁC PHÍ & QUYẾT TOÁN TẠM ỨNG =====
+  {
+    id: 'ex-19',
+    code: 'BT19',
+    title: 'Chi phí vận chuyển thu mua hàng hóa nhập kho (TK 1562, VAT 8%)',
+    module: 'Mua hàng & Kho',
+    difficulty: 'CO_BAN',
+    scenario:
+      'Ngày 14/02/2026, công ty thương mại chi chuyển khoản thanh toán hóa đơn GTGT cước vận chuyển lô hàng nhập kho từ TP.HCM ra Hà Nội: giá chưa thuế 3.000.000 đồng, thuế GTGT 8% (240.000 đồng).',
+    hint: 'Chi phí vận chuyển hàng MUA nhập kho hạch toán vào TK 1562 (Chi phí thu mua hàng hóa), không đưa vào 641/642; VAT đầu vào ghi Nợ 1331.',
+    legalBasis: 'Thông tư 99/2025/TT-BTC — TK 1562 (Chi phí thu mua hàng hóa) & TK 1331.',
+    explanation:
+      'Theo nguyên tắc giá gốc hàng tồn kho, chi phí vận chuyển, bốc xếp phục vụ mua hàng nhập kho được tính vào giá trị hàng hóa (Nợ 1562: 3tr, Nợ 1331: 240k / Có 1121: 3,24tr).',
+    expectedEntries: [
+      { debitAccount: '1562', creditAccount: '1121', amount: 3_000_000, note: 'Chi phí vận chuyển thu mua hàng' },
+      { debitAccount: '1331', creditAccount: '1121', amount: 240_000, note: 'Thuế GTGT 8% cước vận chuyển' },
+    ],
+    suggestedVoucherType: 'BANK_PAYMENT',
+  },
+  {
+    id: 'ex-20',
+    code: 'BT20',
+    title: 'Chi phí quảng cáo bán hàng & giao hàng cho khách có HĐ GTGT 8%',
+    module: 'Chi phí bán hàng',
+    difficulty: 'CO_BAN',
+    scenario:
+      'Ngày 19/02/2026, công ty chuyển khoản thanh toán hóa đơn dịch vụ quảng cáo và giao hàng bán cho khách: giá chưa thuế 15.000.000 đồng, thuế GTGT 8% (1.200.000 đồng).',
+    hint: 'Chi phí quảng cáo và giao hàng BÁN thuộc Chi phí dịch vụ mua ngoài bộ phận bán hàng (Nợ 6417), thuế GTGT đầu vào Nợ 1331.',
+    legalBasis: 'Thông tư 99/2025/TT-BTC — TK 6417 (Chi phí dịch vụ mua ngoài — bán hàng).',
+    explanation:
+      'Khác với vận chuyển hàng mua (TK 1562), chi phí giao hàng bán và marketing hạch toán vào Chi phí bán hàng: Nợ 6417 (15tr), Nợ 1331 (1,2tr) / Có 1121.',
+    expectedEntries: [
+      { debitAccount: '6417', creditAccount: '1121', amount: 15_000_000, note: 'Chi phí quảng cáo & giao hàng bán' },
+      { debitAccount: '1331', creditAccount: '1121', amount: 1_200_000, note: 'Thuế GTGT đầu vào 8%' },
+    ],
+    suggestedVoucherType: 'BANK_PAYMENT',
+  },
+  {
+    id: 'ex-21',
+    code: 'BT21',
+    title: 'Xuất kho hàng hóa làm hàng mẫu / khuyến mại bán hàng',
+    module: 'Quản lý kho',
+    difficulty: 'TRUNG_BINH',
+    scenario:
+      'Ngày 21/02/2026, công ty xuất kho 5 bộ phụ kiện (giá vốn xuất kho 650.000 đ/bộ = 3.250.000 đồng) tặng khuyến mại không thu tiền theo chương trình bán hàng đã đăng ký.',
+    hint: 'Xuất kho hàng khuyến mại không thu tiền ghi tăng Chi phí bán hàng (Nợ 6418) và giảm Hàng hóa tồn kho (Có 1561).',
+    legalBasis: 'Thông tư 99/2025/TT-BTC — Xuất kho hàng hóa khuyến mại không kèm điều kiện mua hàng.',
+    explanation:
+      'Khi xuất kho hàng hóa phục vụ khuyến mại/hàng mẫu bán hàng: Nợ TK 6418 / Có TK 1561: 3.250.000 đ.',
+    expectedEntries: [
+      { debitAccount: '6418', creditAccount: '1561', amount: 3_250_000, note: 'Xuất kho hàng khuyến mại bán hàng' },
+    ],
+    suggestedVoucherType: 'INVENTORY_OUT',
+  },
+  {
+    id: 'ex-22',
+    code: 'BT22',
+    title: 'Tập hợp chi phí triển khai dịch vụ IT (TK 154) & kết chuyển giá vốn dịch vụ',
+    module: 'Dịch vụ',
+    difficulty: 'TRUNG_BINH',
+    scenario:
+      'Trong tháng 02/2026, công ty dịch vụ chi chuyển khoản 18.000.000 đồng (không thuế) thuê chuyên gia kỹ thuật ngoài phục vụ 1 dự án triển khai mạng hoàn thành và nghiệm thu ngay trong tháng. Hãy định khoản tập hợp vào TK 154 và kết chuyển sang Giá vốn dịch vụ (TK 632).',
+    hint: 'Bút toán 1: Tập hợp chi phí dịch vụ dở dang (Nợ 154 / Có 1121: 18tr). Bút toán 2: Khi nghiệm thu hoàn thành kết chuyển giá vốn (Nợ 632 / Có 154: 18tr) -> TK 154 triệt tiêu về 0.',
+    legalBasis: 'Thông tư 99/2025/TT-BTC — TK 154 (Chi phí SXKD dở dang) & TK 632 (Giá vốn dịch vụ).',
+    explanation:
+      'Với công ty dịch vụ, chi phí trực tiếp của hợp đồng tập hợp qua TK 154; khi bàn giao nghiệm thu dịch vụ ghi Nợ 632 / Có 154 để phù hợp với doanh thu 5113.',
+    expectedEntries: [
+      { debitAccount: '154', creditAccount: '1121', amount: 18_000_000, note: 'Tập hợp chi phí trực tiếp dịch vụ' },
+      { debitAccount: '632', creditAccount: '154', amount: 18_000_000, note: 'Kết chuyển giá vốn dịch vụ hoàn thành' },
+    ],
+    suggestedVoucherType: 'GENERAL',
+  },
+  {
+    id: 'ex-23',
+    code: 'BT23',
+    title: 'Quyết toán tạm ứng công tác CÙNG KỲ (có HĐ GTGT + Bill taxi + Hoàn ứng)',
+    module: 'Quyết toán tạm ứng',
+    difficulty: 'TRUNG_BINH',
+    scenario:
+      'Nhân viên kinh doanh đã tạm ứng 15.000.000 đồng đi công tác trong tháng. Khi về nộp bộ chứng từ cùng kỳ gồm: Hóa đơn GTGT vé máy bay & khách sạn giá chưa thuế 10.000.000 đ (VAT 8% = 800.000 đ) và Bill taxi hợp lệ không VAT 1.200.000 đ. Số tiền thừa 3.000.000 đ nhân viên nộp tiền mặt hoàn ứng ngay.',
+    hint: '4 bút toán ghi Có TK 141 (tổng Có 141 = 15tr, triệt tiêu hết số dư Nợ 141): (1) Nợ 6417: 10tr; (2) Nợ 1331: 800k; (3) Nợ 6418: 1,2tr; (4) Hoàn ứng Nợ 1111: 3tr.',
+    legalBasis: 'Thông tư 99/2025/TT-BTC — Quyết toán tạm ứng (TK 141) cùng kỳ có đầy đủ hóa đơn/bill.',
+    explanation:
+      'Hạch toán cùng kỳ khi có đủ hóa đơn & bill hợp lệ: ghi nhận chi phí bán hàng (6417/6418), khấu trừ VAT đầu vào (1331) đối ứng Có 141; phần tiền thừa nhân viên hoàn lại quỹ tiền mặt ghi Nợ 1111 / Có 141 giúp TK 141 triệt tiêu về 0.',
+    expectedEntries: [
+      { debitAccount: '6417', creditAccount: '141', amount: 10_000_000, note: 'Vé máy bay & khách sạn (có HĐ GTGT)' },
+      { debitAccount: '1331', creditAccount: '141', amount: 800_000, note: 'Thuế GTGT đầu vào 8%' },
+      { debitAccount: '6418', creditAccount: '141', amount: 1_200_000, note: 'Bill taxi công tác (không VAT)' },
+      { debitAccount: '1111', creditAccount: '141', amount: 3_000_000, note: 'Hoàn ứng tiền mặt thừa' },
+    ],
+    suggestedVoucherType: 'ADVANCE_SETTLEMENT',
+  },
+  {
+    id: 'ex-24',
+    code: 'BT24',
+    title: 'Chi phí công tác KHÁC KỲ — Bước 1: Trích trước cuối kỳ N (TK 335)',
+    module: 'Quyết toán tạm ứng',
+    difficulty: 'NANG_CAO',
+    scenario:
+      'Cuối tháng 01/2026, nhân viên kinh doanh hoàn thành chuyến công tác (đã tạm ứng 12.000.000 đ) với tổng bill xác nhận vé & khách sạn tạm tính chưa thuế là 8.500.000 đ, nhưng đơn vị cung cấp hẹn đầu tháng 02 mới xuất hóa đơn GTGT. Hãy hạch toán bút toán trích trước chi phí cuối tháng 01 theo nguyên tắc dồn tích.',
+    hint: 'Cuối kỳ N chưa có Hóa đơn GTGT nên CHƯA khấu trừ TK 1331 và CHƯA giảm TK 141; trích trước chi phí vào Nợ 6417 / Có 335 (Chi phí phải trả).',
+    legalBasis: 'Thông tư 99/2025/TT-BTC — Nguyên tắc dồn tích & TK 335 (Chi phí phải trả).',
+    explanation:
+      'Để chi phí công tác tháng 01 ghi nhận đúng kỳ phát sinh doanh thu tháng 01 (dù hóa đơn về tháng 02), kế toán trích trước: Nợ TK 6417 / Có TK 335: 8.500.000 đ.',
+    expectedEntries: [
+      { debitAccount: '6417', creditAccount: '335', amount: 8_500_000, note: 'Trích trước chi phí công tác cuối kỳ N' },
+    ],
+    suggestedVoucherType: 'ADVANCE_SETTLEMENT',
+  },
+  {
+    id: 'ex-25',
+    code: 'BT25',
+    title: 'Chi phí công tác KHÁC KỲ — Bước 2: Kỳ N+1 nhận HĐ GTGT & Quyết toán hoàn ứng',
+    module: 'Quyết toán tạm ứng',
+    difficulty: 'NANG_CAO',
+    scenario:
+      'Tiếp theo BT24: Sang ngày 04/02/2026, nhân viên nộp hóa đơn GTGT chính thức có giá chưa thuế 9.000.000 đ (cao hơn trích trước 500.000 đ), thuế GTGT 8% (720.000 đ), tổng thanh toán 9.720.000 đ và hoàn ứng tiền mặt thừa 2.280.000 đ (từ khoản tạm ứng 12tr). Hãy định khoản đầy đủ 4 bút toán kỳ tháng 02.',
+    hint: '4 bút toán: (1) Bù trừ phần đã trích trước: Nợ 335 / Có 141 (8,5tr); (2) Chênh lệch tăng: Nợ 6417 / Có 141 (500k); (3) Thuế GTGT đầu vào: Nợ 1331 / Có 141 (720k); (4) Hoàn ứng tiền mặt: Nợ 1111 / Có 141 (2,28tr).',
+    legalBasis: 'Thông tư 99/2025/TT-BTC — Quyết toán chi phí công tác khác kỳ (TK 335, 1331, 141).',
+    explanation:
+      'Khi hóa đơn về ở kỳ sau, ta triệt tiêu số dư Có TK 335 đã trích trước (Nợ 335 / Có 141: 8,5tr), ghi bổ sung chênh lệch tăng 500k (Nợ 6417 / Có 141), khấu trừ VAT 720k đúng kỳ nhận hóa đơn (Nợ 1331 / Có 141) và thu hoàn ứng tiền mặt 2,28tr (Nợ 1111 / Có 141) -> Cả TK 335 và TK 141 đều triệt tiêu về 0!',
+    expectedEntries: [
+      { debitAccount: '335', creditAccount: '141', amount: 8_500_000, note: 'Bù trừ chi phí đã trích trước kỳ trước' },
+      { debitAccount: '6417', creditAccount: '141', amount: 500_000, note: 'Ghi nhận chênh lệch tăng chi phí thực tế' },
+      { debitAccount: '1331', creditAccount: '141', amount: 720_000, note: 'Khấu trừ thuế GTGT 8% kỳ nhận HĐ' },
+      { debitAccount: '1111', creditAccount: '141', amount: 2_280_000, note: 'Thu tiền mặt hoàn ứng thừa' },
+    ],
+    suggestedVoucherType: 'ADVANCE_SETTLEMENT',
+  },
+  {
+    id: 'ex-26',
+    code: 'BT26',
+    title: 'Quyết toán tạm ứng vượt số đã tạm ứng (công ty chi bổ sung tiền mặt)',
+    module: 'Quyết toán tạm ứng',
+    difficulty: 'TRUNG_BINH',
+    scenario:
+      'Nhân viên quản lý đã tạm ứng 5.000.000 đ, nhưng khi đi công tác có hóa đơn GTGT chi phí dịch vụ quản lý chưa thuế 6.000.000 đ, VAT 10% (600.000 đ), tổng cộng 6.600.000 đ. Công ty duyệt quyết toán toàn bộ qua TK 141 và chi bổ sung tiền mặt 1.600.000 đ cho nhân viên.',
+    hint: '3 bút toán: (1) Nợ 6427 / Có 141: 6tr; (2) Nợ 1331 / Có 141: 600k; (3) Chi bổ sung: Nợ 141 / Có 1111: 1,6tr -> TK 141 triệt tiêu về 0!',
+    legalBasis: 'Thông tư 99/2025/TT-BTC — Quyết toán tạm ứng chi vượt (TK 141).',
+    explanation:
+      'Khi chi phí thực tế (6,6tr) vượt số đã tạm ứng (5tr), công ty chi trả thêm phần chênh lệch (Nợ 141 / Có 1111: 1,6tr) để tất toán công nợ tạm ứng với nhân viên về 0.',
+    expectedEntries: [
+      { debitAccount: '6427', creditAccount: '141', amount: 6_000_000, note: 'Chi phí dịch vụ quản lý' },
+      { debitAccount: '1331', creditAccount: '141', amount: 600_000, note: 'Thuế GTGT đầu vào 10%' },
+      { debitAccount: '141', creditAccount: '1111', amount: 1_600_000, note: 'Chi bổ sung tiền mặt vượt tạm ứng' },
+    ],
+    suggestedVoucherType: 'ADVANCE_SETTLEMENT',
+  },
 ];

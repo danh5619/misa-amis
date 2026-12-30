@@ -160,6 +160,18 @@ export function computeTrialBalance(
       closingCredit += cRow.closingCredit;
     }
 
+    // Triệt tiêu số dư Nợ - Có cho tất cả tài khoản không phải công nợ lưỡng tính (131, 331)
+    // để tài khoản tổng hợp không hiển thị đồng thời cả 2 bên Dư Nợ và Dư Có
+    const isDualSidedParent = acc.code === '131' || acc.code === '331';
+    if (!isDualSidedParent) {
+      const openNet = getNetClosing(openingDebit, openingCredit, 0, 0);
+      const closeNet = getNetClosing(closingDebit, closingCredit, 0, 0);
+      openingDebit = openNet.closingDebit;
+      openingCredit = openNet.closingCredit;
+      closingDebit = closeNet.closingDebit;
+      closingCredit = closeNet.closingCredit;
+    }
+
     return {
       ...own,
       openingDebit,
@@ -344,6 +356,105 @@ export function computeGeneralLedger(
     closingDebit: runningNet >= 0 ? Math.round(runningNet) : 0,
     closingCredit: runningNet < 0 ? Math.round(-runningNet) : 0,
   };
+}
+
+export interface AccountNetImpact {
+  accountCode: string;
+  debitTotal: number;
+  creditTotal: number;
+  netDebit: number;
+  netCredit: number;
+  isCancelledOut: boolean;
+}
+
+/**
+ * Tính tác động ròng (triệt tiêu Nợ - Có) theo từng tài khoản trong 1 chứng từ.
+ * Ví dụ: TK 141 hoặc 334 xuất hiện ở cả Nợ và Có với cùng số tiền -> netDebit = 0, netCredit = 0, isCancelledOut = true.
+ */
+export function computeVoucherNetImpact(lines: JournalLine[]): AccountNetImpact[] {
+  const map = new Map<string, { d: number; c: number }>();
+  for (const l of lines) {
+    const amt = Number.isFinite(l.amount) && l.amount > 0 ? Math.round(l.amount) : 0;
+    if (amt <= 0) continue;
+    if (l.debitAccount) {
+      const cur = map.get(l.debitAccount) ?? { d: 0, c: 0 };
+      cur.d += amt;
+      map.set(l.debitAccount, cur);
+    }
+    if (l.creditAccount) {
+      const cur = map.get(l.creditAccount) ?? { d: 0, c: 0 };
+      cur.c += amt;
+      map.set(l.creditAccount, cur);
+    }
+  }
+
+  return Array.from(map.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([accountCode, { d, c }]) => {
+      const diff = d - c;
+      return {
+        accountCode,
+        debitTotal: d,
+        creditTotal: c,
+        netDebit: diff > 0 ? diff : 0,
+        netCredit: diff < 0 ? -diff : 0,
+        isCancelledOut: d > 0 && c > 0 && diff === 0,
+      };
+    });
+}
+
+export interface EmployeeAdvanceRow {
+  employeeId: string;
+  employeeCode: string;
+  employeeName: string;
+  department: string;
+  totalAdvanced: number; // PS Nợ 141
+  totalSettled: number; // PS Có 141
+  remainingAdvance: number; // Dư Nợ 141 (còn phải quyết toán/hoàn ứng)
+  accruedUnsettled335: number; // Chi phí công tác đã trích trước trên 335 chờ hóa đơn khác kỳ
+}
+
+/**
+ * Theo dõi số dư Tạm ứng (TK 141) và Chi phí công tác trích trước chờ HĐ (TK 335) theo từng nhân viên
+ */
+export function computeEmployeeAdvances(
+  partners: Partner[],
+  vouchers: Voucher[],
+  toDate?: string
+): EmployeeAdvanceRow[] {
+  const employees = partners.filter((p) => p.type === 'EMPLOYEE');
+  const posted = vouchers.filter(
+    (v) => v.status === 'POSTED' && (!toDate || v.postedDate <= toDate)
+  );
+
+  return employees.map((emp) => {
+    let totalAdvanced = 0;
+    let totalSettled = 0;
+    let accrued335Credit = 0;
+    let accrued335Debit = 0;
+
+    for (const v of posted) {
+      for (const l of v.lines) {
+        const lineEmpId = l.partnerId ?? v.partnerId ?? v.advanceSettlement?.employeeId;
+        if (lineEmpId !== emp.id) continue;
+        if (l.debitAccount.startsWith('141')) totalAdvanced += l.amount;
+        if (l.creditAccount.startsWith('141')) totalSettled += l.amount;
+        if (l.creditAccount.startsWith('335')) accrued335Credit += l.amount;
+        if (l.debitAccount.startsWith('335')) accrued335Debit += l.amount;
+      }
+    }
+
+    return {
+      employeeId: emp.id,
+      employeeCode: emp.code,
+      employeeName: emp.name,
+      department: emp.department ?? 'Văn phòng',
+      totalAdvanced: Math.round(totalAdvanced),
+      totalSettled: Math.round(totalSettled),
+      remainingAdvance: Math.round(totalAdvanced - totalSettled),
+      accruedUnsettled335: Math.max(0, Math.round(accrued335Credit - accrued335Debit)),
+    };
+  });
 }
 
 export interface PartnerDebtRow {

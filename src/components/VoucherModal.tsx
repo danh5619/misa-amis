@@ -1,9 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Plus, Trash2, Calculator, Printer, FileText, Sparkles, Lock } from 'lucide-react';
-import type { InvoiceMeta, JournalLine, Voucher, VoucherType } from '../types/accounting';
+import { X, Plus, Trash2, Calculator, Printer, FileText, Sparkles, Lock, Paperclip } from 'lucide-react';
+import type {
+  AttachedDocument,
+  DocumentKind,
+  InvoiceMeta,
+  JournalLine,
+  Voucher,
+  VoucherType,
+} from '../types/accounting';
 import { useAccounting } from '../context/AccountingContext';
-import { computeInventorySummary } from '../engine/accountingEngine';
+import { computeInventorySummary, computeVoucherNetImpact } from '../engine/accountingEngine';
 import {
+  DOCUMENT_KIND_LABELS,
   formatDateVN,
   formatVND,
   generateId,
@@ -112,6 +120,11 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
   );
   const [invoiceDirection, setInvoiceDirection] = useState<'IN' | 'OUT'>(
     initialVoucher?.invoice?.direction ?? (voucherType === 'SALE' ? 'OUT' : 'IN')
+  );
+
+  // Accompanying documents / invoices / bills / delivery notes (multi-attachment)
+  const [attachments, setAttachments] = useState<AttachedDocument[]>(
+    initialVoucher?.attachments ?? []
   );
 
   // Quick Trade Assistant (for Mua hàng / Bán hàng / Nhập-Xuất kho)
@@ -329,6 +342,79 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
   };
 
   const totalAmount = lines.reduce((s, l) => s + (Number.isFinite(l.amount) ? l.amount : 0), 0);
+  const netImpacts = useMemo(() => computeVoucherNetImpact(lines), [lines]);
+  const totalNetAfterOffset = netImpacts.reduce((s, i) => s + i.netDebit, 0);
+  const cancelledAccounts = netImpacts.filter((i) => i.isCancelledOut);
+
+  const addAttachment = () => {
+    const partner = partners.find((p) => p.id === partnerId);
+    setAttachments((prev) => [
+      ...prev,
+      {
+        id: generateId('att'),
+        kind: 'VAT_INVOICE',
+        docSeries: defaultSeries,
+        docNo: '',
+        docDate: date,
+        vendorName: partner?.name ?? '',
+        vendorTaxCode: partner?.taxCode ?? '',
+        direction: voucherType === 'SALE' ? 'OUT' : 'IN',
+        netAmount: 0,
+        vatRate: 8,
+        vatAmount: 0,
+        totalAmount: 0,
+        note: '',
+      },
+    ]);
+  };
+
+  const updateAttachment = (id: string, patch: Partial<AttachedDocument>) => {
+    setAttachments((prev) =>
+      prev.map((a) => {
+        if (a.id !== id) return a;
+        const next = { ...a, ...patch };
+        const vat =
+          next.kind === 'VAT_INVOICE' ? Math.round((next.netAmount * next.vatRate) / 100) : 0;
+        return { ...next, vatAmount: vat, totalAmount: Math.round(next.netAmount) + vat };
+      })
+    );
+  };
+
+  const removeAttachment = (id: string) => {
+    setAttachments((prev) => prev.filter((a) => a.id !== id));
+  };
+
+  const generateLinesFromAttachments = () => {
+    const valid = attachments.filter((a) => a.netAmount > 0);
+    if (valid.length === 0) {
+      notify('Vui lòng nhập ít nhất 1 hóa đơn/bill đính kèm có tiền > 0.', 'error');
+      return;
+    }
+    const pair = getDefaultPair(voucherType);
+    const generated: JournalLine[] = [];
+    for (const a of valid) {
+      generated.push({
+        id: generateId('ln'),
+        description: `${a.note || DOCUMENT_KIND_LABELS[a.kind]} số ${a.docNo || '?'} (${a.vendorName || 'NCC'})`,
+        debitAccount: a.expenseAccount || pair.d,
+        creditAccount: pair.c,
+        amount: Math.round(a.netAmount),
+        partnerId: partnerId || undefined,
+      });
+      if (a.vatAmount > 0) {
+        generated.push({
+          id: generateId('ln'),
+          description: `Thuế GTGT ${a.vatRate}% (HĐ ${a.docNo || '?'})`,
+          debitAccount: a.direction === 'IN' ? '1331' : pair.d,
+          creditAccount: a.direction === 'IN' ? pair.c : '33311',
+          amount: a.vatAmount,
+          partnerId: partnerId || undefined,
+        });
+      }
+    }
+    setLines((prev) => [...prev.filter((l) => l.amount > 0), ...generated]);
+    notify(`Đã sinh ${generated.length} dòng định khoản từ chứng từ/hóa đơn đính kèm.`);
+  };
 
   const handlePrintSingleVoucher = () => {
     document.body.classList.add('printing-voucher');
@@ -359,10 +445,6 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
     for (const l of validLines) {
       if (!l.debitAccount || !l.creditAccount) {
         notify('Vui lòng chọn đầy đủ TK Nợ và TK Có cho mọi dòng hạch toán.', 'error');
-        return;
-      }
-      if (l.debitAccount === l.creditAccount) {
-        notify(`Dòng "${l.description || 'hạch toán'}" có TK Nợ trùng TK Có (${l.debitAccount}).`, 'error');
         return;
       }
     }
@@ -434,6 +516,8 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
         amount: Math.round(l.amount),
       })),
       invoice,
+      attachments: attachments.filter((a) => a.docNo.trim() || a.netAmount > 0),
+      advanceSettlement: initialVoucher?.advanceSettlement,
       createdAt: initialVoucher?.createdAt ?? new Date().toISOString(),
     };
 
@@ -879,7 +963,7 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
                   <tfoot className="bg-gray-50 font-bold text-gray-900">
                     <tr>
                       <td colSpan={4} className="px-3 py-2 text-right">
-                        Tổng cộng phát sinh:
+                        Tổng phát sinh dòng {totalNetAfterOffset !== totalAmount ? `(Ròng sau triệt tiêu: ${formatVND(totalNetAfterOffset)} ₫)` : ''}:
                       </td>
                       <td className="px-2.5 py-2 text-right text-[14px] text-[#2ca01c] num">
                         {formatVND(totalAmount)} ₫
@@ -889,6 +973,199 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
                   </tfoot>
                 </table>
               </div>
+
+              {/* Account Net Impact & Auto-Offset Summary */}
+              {netImpacts.length > 0 && (
+                <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[11.5px] font-semibold text-slate-700">
+                    <span>Tác động tài khoản & Triệt tiêu Nợ – Có trong chứng từ:</span>
+                    {cancelledAccounts.length > 0 && (
+                      <span className="text-emerald-700">
+                        ✓ Đã triệt tiêu hoàn toàn {cancelledAccounts.map((a) => `TK ${a.accountCode}`).join(', ')} (= 0 ₫)
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
+                    {netImpacts.map((imp) => (
+                      <span
+                        key={imp.accountCode}
+                        className={`rounded-full px-2 py-0.5 font-mono font-semibold ${
+                          imp.isCancelledOut
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : imp.netDebit > 0
+                              ? 'bg-blue-100 text-blue-800'
+                              : 'bg-orange-100 text-orange-800'
+                        }`}
+                      >
+                        TK {imp.accountCode}:{' '}
+                        {imp.isCancelledOut
+                          ? `0 (Nợ ${formatVND(imp.debitTotal)} − Có ${formatVND(imp.creditTotal)} = Triệt tiêu)`
+                          : imp.netDebit > 0
+                            ? `Nợ ròng ${formatVND(imp.netDebit)}`
+                            : `Có ròng ${formatVND(imp.netCredit)}`}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Accompanying Invoices / Bills / Receipts Table */}
+            <div className="rounded-lg border border-gray-200 bg-white p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-gray-800">
+                  <Paperclip className="h-4 w-4 text-[#0075c0]" />
+                  Chứng từ & Hóa đơn / Bill đính kèm ({attachments.length})
+                </div>
+                {!isLocked && (
+                  <div className="flex items-center gap-1.5">
+                    {attachments.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={generateLinesFromAttachments}
+                        className="rounded border border-blue-300 bg-blue-50 px-2.5 py-1 text-[11.5px] font-semibold text-blue-700 hover:bg-blue-100"
+                      >
+                        Sinh định khoản từ HĐ/Bill
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={addAttachment}
+                      className="flex items-center gap-1 rounded border border-[#2ca01c] px-2.5 py-1 text-[11.5px] font-semibold text-[#2ca01c] hover:bg-emerald-50"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Thêm HĐ / Bill / Biên bản
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {attachments.length > 0 && (
+                <div className="mt-2.5 overflow-x-auto rounded border border-gray-200">
+                  <table className="w-full border-collapse text-left text-[11.5px]">
+                    <thead className="bg-gray-100 text-[10.5px] font-semibold uppercase text-gray-600">
+                      <tr>
+                        <th className="px-2 py-1.5">Loại chứng từ</th>
+                        <th className="w-24 px-2 py-1.5">Ký hiệu</th>
+                        <th className="w-24 px-2 py-1.5">Số HĐ/Bill</th>
+                        <th className="w-28 px-2 py-1.5">Ngày</th>
+                        <th className="px-2 py-1.5">Đơn vị phát hành / Ghi chú</th>
+                        <th className="w-28 px-2 py-1.5 text-right">Tiền chưa VAT</th>
+                        <th className="w-16 px-2 py-1.5 text-center">VAT</th>
+                        <th className="w-24 px-2 py-1.5 text-right">Tiền VAT</th>
+                        <th className="w-7 px-1 py-1.5"></th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-200">
+                      {attachments.map((att) => (
+                        <tr key={att.id}>
+                          <td className="px-1.5 py-1">
+                            <select
+                              disabled={isLocked}
+                              value={att.kind}
+                              onChange={(e) =>
+                                updateAttachment(att.id, { kind: e.target.value as DocumentKind })
+                              }
+                              className="w-full rounded border border-gray-300 bg-white px-1 py-1 text-[11px]"
+                            >
+                              {Object.entries(DOCUMENT_KIND_LABELS).map(([k, lbl]) => (
+                                <option key={k} value={k}>
+                                  {lbl}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="px-1.5 py-1">
+                            <input
+                              disabled={isLocked}
+                              value={att.docSeries ?? ''}
+                              onChange={(e) => updateAttachment(att.id, { docSeries: e.target.value })}
+                              placeholder="1C26..."
+                              className="w-full rounded border border-gray-300 px-1.5 py-1 font-mono text-[11px]"
+                            />
+                          </td>
+                          <td className="px-1.5 py-1">
+                            <input
+                              disabled={isLocked}
+                              value={att.docNo}
+                              onChange={(e) => updateAttachment(att.id, { docNo: e.target.value })}
+                              placeholder="000123"
+                              className="w-full rounded border border-gray-300 px-1.5 py-1 font-mono text-[11px]"
+                            />
+                          </td>
+                          <td className="px-1.5 py-1">
+                            <input
+                              disabled={isLocked}
+                              type="date"
+                              value={att.docDate}
+                              onChange={(e) => updateAttachment(att.id, { docDate: e.target.value })}
+                              className="w-full rounded border border-gray-300 px-1 py-1 text-[11px]"
+                            />
+                          </td>
+                          <td className="space-y-0.5 px-1.5 py-1">
+                            <input
+                              disabled={isLocked}
+                              value={att.vendorName}
+                              onChange={(e) => updateAttachment(att.id, { vendorName: e.target.value })}
+                              placeholder="Đơn vị phát hành..."
+                              className="w-full rounded border border-gray-300 px-1.5 py-0.5 text-[11px]"
+                            />
+                            <input
+                              disabled={isLocked}
+                              value={att.note ?? ''}
+                              onChange={(e) => updateAttachment(att.id, { note: e.target.value })}
+                              placeholder="Nội dung hóa đơn / bill..."
+                              className="w-full rounded border border-gray-200 px-1.5 py-0.5 text-[10.5px] text-gray-600"
+                            />
+                          </td>
+                          <td className="px-1.5 py-1">
+                            <input
+                              disabled={isLocked}
+                              type="number"
+                              min={0}
+                              value={att.netAmount || ''}
+                              onChange={(e) =>
+                                updateAttachment(att.id, {
+                                  netAmount: parseSafeNonNegativeNumber(e.target.value, 0),
+                                })
+                              }
+                              className="w-full rounded border border-gray-300 px-1.5 py-1 text-right font-semibold num"
+                            />
+                          </td>
+                          <td className="px-1.5 py-1">
+                            <select
+                              disabled={isLocked || att.kind !== 'VAT_INVOICE'}
+                              value={att.kind === 'VAT_INVOICE' ? att.vatRate : 0}
+                              onChange={(e) =>
+                                updateAttachment(att.id, { vatRate: Number(e.target.value) })
+                              }
+                              className="w-full rounded border border-gray-300 bg-white px-1 py-1 text-[11px] disabled:bg-gray-100"
+                            >
+                              <option value={0}>0%</option>
+                              <option value={5}>5%</option>
+                              <option value={8}>8%</option>
+                              <option value={10}>10%</option>
+                            </select>
+                          </td>
+                          <td className="px-1.5 py-1 text-right font-medium text-blue-700 num">
+                            {formatVND(att.vatAmount)}
+                          </td>
+                          <td className="px-1 py-1 text-center">
+                            {!isLocked && (
+                              <button
+                                type="button"
+                                onClick={() => removeAttachment(att.id)}
+                                className="rounded p-0.5 text-gray-400 hover:text-rose-600"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
 
             {/* Optional VAT Invoice Metadata */}

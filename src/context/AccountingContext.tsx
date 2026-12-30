@@ -184,12 +184,25 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         }
       }
 
+      // Triệt tiêu số dư Nợ - Có đầu kỳ cho tài khoản không phải công nợ lưỡng tính (131/331)
+      let openD = Number.isFinite(account.openingDebit) ? Math.max(0, account.openingDebit) : 0;
+      let openC = Number.isFinite(account.openingCredit) ? Math.max(0, account.openingCredit) : 0;
+      if (trimmedCode !== '131' && trimmedCode !== '331' && openD > 0 && openC > 0) {
+        if (openD >= openC) {
+          openD = openD - openC;
+          openC = 0;
+        } else {
+          openC = openC - openD;
+          openD = 0;
+        }
+      }
+
       const toSave: Account = {
         ...account,
         code: trimmedCode,
         parentCode: derivedParent,
-        openingDebit: Number.isFinite(account.openingDebit) ? Math.max(0, account.openingDebit) : 0,
-        openingCredit: Number.isFinite(account.openingCredit) ? Math.max(0, account.openingCredit) : 0,
+        openingDebit: openD,
+        openingCredit: openC,
       };
 
       await db.transaction('rw', [db.accounts], async () => {
