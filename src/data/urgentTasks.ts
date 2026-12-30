@@ -875,6 +875,48 @@ const ARCHETYPES: Record<string, ArchetypeBuilder> = {
       ],
     };
   },
+
+  // 27. Tập hợp chi phí triển khai dịch vụ / sản xuất vào TK 154
+  TAP_HOP_CHI_PHI_154: () => {
+    const amount = randMillions(10, 35, 5);
+    const isMaterial = Math.random() > 0.5;
+    const creditAcc = isMaterial ? '152' : '1121';
+    return {
+      ...SENDERS.techLead,
+      title: isMaterial
+        ? `Xuất vật tư triển khai dự án dịch vụ (Tập hợp vào TK 154)`
+        : `Chi thuê chuyên gia ngoài triển khai dự án dịch vụ (TK 154)`,
+      message: isMaterial
+        ? `Đội kỹ thuật vừa xuất kho nguyên vật liệu/cáp mạng trị giá ${formatVND(amount)} đ để thi công dự án cho khách hàng (chưa nghiệm thu). Em hạch toán tập hợp chi phí dở dang vào TK 154 (Nợ 154 / Có 152) nhé!`
+        : `Chuyển khoản thanh toán chi phí thuê chuyên gia triển khai trực tiếp cho hợp đồng dịch vụ đang thực hiện là ${formatVND(amount)} đ (chưa nghiệm thu doanh thu). Em tập hợp chi phí trực tiếp vào TK 154 (Nợ 154 / Có 1121)!`,
+      priority: 'BINH_THUONG',
+      category: 'BAN_HANG',
+      suggestedVoucherType: isMaterial ? 'INVENTORY_OUT' : 'BANK_PAYMENT',
+      amount,
+      hint: `Tập hợp chi phí giá thành: Nợ TK 154 / Có TK ${creditAcc} — ${formatVND(amount)} đ.`,
+      expectedEntries: [
+        { debitAccount: '154', creditAccount: creditAcc, amount, note: 'Tập hợp chi phí dở dang dự án/sản xuất' },
+      ],
+    };
+  },
+
+  // 28. Tính giá thành & Nhập kho thành phẩm hoàn thành (154 -> 155)
+  NHAP_THANH_PHAM_155: () => {
+    const amount = randMillions(18, 60, 6);
+    return {
+      ...SENDERS.warehouse,
+      title: `Tính giá thành & Nhập kho thành phẩm hoàn thành (TK 154 → 155)`,
+      message: `Lô bộ thiết bị lắp ráp hoàn chỉnh đã kiểm định xong với tổng giá thành tập hợp trên TK 154 là ${formatVND(amount)} đ. Em lập Phiếu nhập kho thành phẩm (Nợ 155 / Có 154) ngay để bộ phận Kinh doanh kịp xuất giao nhé!`,
+      priority: 'GAP',
+      category: 'BAN_HANG',
+      suggestedVoucherType: 'INVENTORY_IN',
+      amount,
+      hint: `Phân hệ Giá thành / Kho (NK): Nợ TK 155 (Thành phẩm) / Có TK 154 — ${formatVND(amount)} đ.`,
+      expectedEntries: [
+        { debitAccount: '155', creditAccount: '154', amount, note: 'Nhập kho thành phẩm hoàn thành' },
+      ],
+    };
+  },
 };
 
 export const URGENT_ARCHETYPE_KEYS = Object.keys(ARCHETYPES);

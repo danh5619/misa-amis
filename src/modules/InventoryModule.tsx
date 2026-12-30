@@ -3,15 +3,18 @@ import { Package, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
 import { computeInventorySummary } from '../engine/accountingEngine';
 import { VoucherTable } from '../components/VoucherTable';
+import { ModuleBlueprintBar } from '../components/ModuleBlueprintBar';
 import { formatVND } from '../utils/format';
-import type { CostingMethod, Voucher, VoucherType } from '../types/accounting';
+import type { CostingMethod, ModuleKey, Voucher, VoucherType } from '../types/accounting';
 
 interface InventoryModuleProps {
+  onNavigate?: (m: ModuleKey) => void;
   onCreateVoucher: (type: VoucherType) => void;
   onEditVoucher: (v: Voucher) => void;
 }
 
 export const InventoryModule: React.FC<InventoryModuleProps> = ({
+  onNavigate,
   onCreateVoucher,
   onEditVoucher,
 }) => {
@@ -77,6 +80,21 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
           </button>
         </div>
       </div>
+
+      <ModuleBlueprintBar
+        stepBadge="PHÂN HỆ 3/8 • KHO"
+        sourceDocs="Phiếu nhập kho (NK), Phiếu xuất kho (XK)"
+        accountsTouched="152, 155, 156, 632"
+        targetReport="Báo cáo Nhập – Xuất – Tồn & Giá vốn"
+        flowTitle="Quy tắc kho"
+        onNavigate={onNavigate}
+        flowSteps={[
+          { label: 'Hàng về chưa có HĐ → Lập NK', sublabel: 'Kho', module: 'inventory', active: true, onClick: () => onCreateVoucher('INVENTORY_IN') },
+          { label: 'Nhận HĐ mua', sublabel: 'Mua hàng', module: 'purchase' },
+          { label: 'Xuất bán / Dự án', sublabel: 'Kho → 632/154', module: 'inventory', active: true, onClick: () => onCreateVoucher('INVENTORY_OUT') },
+          { label: 'Đối chiếu Kho ↔ Sổ cái', sublabel: 'Tổng hợp', module: 'general' },
+        ]}
+      />
 
       {/* KPIs + Method Switcher */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">

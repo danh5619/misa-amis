@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Wallet,
   TrendingUp,
@@ -11,6 +11,9 @@ import {
   CheckCircle2,
   AlertTriangle,
   Plus,
+  ArrowRight,
+  Compass,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   BarChart,
@@ -28,6 +31,7 @@ import {
 import { useAccounting } from '../context/AccountingContext';
 import {
   computeBalanceSheetB01,
+  computeCrossReconciliation,
   computeIncomeStatementB02,
   computeTrialBalance,
 } from '../engine/accountingEngine';
@@ -46,13 +50,26 @@ export const DashboardModule: React.FC<DashboardProps> = ({
   onCreateVoucher,
   onEditVoucher,
 }) => {
-  const { accounts, partners, vouchers, exerciseAttempts } = useAccounting();
+  const { company, accounts, partners, inventoryItems, vouchers, exerciseAttempts } =
+    useAccounting();
+  const [selectedFlow, setSelectedFlow] = useState<'purchase' | 'sales' | 'costing' | 'payroll' | 'assets'>('purchase');
 
   const tb = useMemo(() => computeTrialBalance(accounts, vouchers), [accounts, vouchers]);
   const b02 = useMemo(() => computeIncomeStatementB02(accounts, vouchers), [accounts, vouchers]);
   const b01 = useMemo(
     () => computeBalanceSheetB01(accounts, vouchers, undefined, partners),
     [accounts, vouchers, partners]
+  );
+  const recon = useMemo(
+    () =>
+      computeCrossReconciliation(
+        accounts,
+        partners,
+        inventoryItems,
+        vouchers,
+        company?.costingMethod ?? 'BQGQ'
+      ),
+    [accounts, partners, inventoryItems, vouchers, company?.costingMethod]
   );
 
   const byCode = useMemo(() => new Map(tb.rows.map((r) => [r.code, r])), [tb]);
@@ -224,6 +241,195 @@ export const DashboardModule: React.FC<DashboardProps> = ({
             <div className="mt-1 text-[18px] font-bold text-gray-900 num">{formatVND(inv156)} ₫</div>
           </div>
           <Package className="h-8 w-8 rounded-full bg-cyan-50 p-1.5 text-cyan-600" />
+        </div>
+      </div>
+
+      {/* Interactive 5-Step Data Journey & 5 Cross-Module Accounting Flows */}
+      <div className="rounded-xl border border-emerald-200/80 bg-white p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
+          <div className="flex items-center gap-2">
+            <div className="rounded-lg bg-emerald-100 p-1.5 text-[#2ca01c]">
+              <Compass className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-[14px] font-bold text-gray-900">
+                Bản đồ phần mềm kế toán: Hành trình 5 bước của số liệu & 5 Dòng nghiệp vụ xuyên phân hệ
+              </h3>
+              <p className="text-[11.5px] text-gray-500">
+                Nguyên lý: <strong>“Phân hệ là chỗ nhập, Sổ cái là chỗ gặp nhau”</strong> • Quy tắc vàng:{' '}
+                <strong>“Biết việc đang ở bước nào thì biết mở phân hệ nào”</strong>
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => onNavigate('general')}
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-semibold ${
+              recon.errorCount > 0
+                ? 'bg-rose-100 text-rose-800 hover:bg-rose-200'
+                : recon.warningCount > 0 || recon.draftVoucherCount > 0
+                  ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
+                  : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Đối chiếu 6 sổ:{' '}
+            {recon.errorCount > 0
+              ? `${recon.errorCount} lỗi nghiêm trọng`
+              : recon.warningCount > 0
+                ? `${recon.warningCount} lưu ý cần rà soát`
+                : 'Khớp sạch 100%'}
+          </button>
+        </div>
+
+        {/* 5-Step Lifecycle Cards */}
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+          {[
+            {
+              step: 'Bước 1',
+              title: 'Khai báo ban đầu',
+              desc: `${accounts.length} TK, ${partners.length} đối tượng, ${inventoryItems.length} hàng hóa`,
+              module: 'catalog' as ModuleKey,
+              ok: tb.totals.openingDebit === tb.totals.openingCredit,
+              badge: tb.totals.openingDebit === tb.totals.openingCredit ? 'Đầu kỳ cân' : 'Lệch đầu kỳ',
+            },
+            {
+              step: 'Bước 2',
+              title: 'Nhập 8 phân hệ hằng ngày',
+              desc: 'Mua, Bán, Kho, Quỹ/NH, TSCĐ, Lương, Giá thành, Thuế',
+              module: 'purchase' as ModuleKey,
+              ok: true,
+              badge: `${vouchers.length} chứng từ`,
+            },
+            {
+              step: 'Bước 3',
+              title: 'Hội tụ về Sổ cái',
+              desc: 'Mọi phân hệ tự động đổ về Sổ cái & Sổ chi tiết',
+              module: 'reports' as ModuleKey,
+              ok: tb.isBalanced,
+              badge: tb.isBalanced ? 'Nợ = Có' : 'Kiểm tra',
+            },
+            {
+              step: 'Bước 4',
+              title: 'Cuối kỳ, Đối chiếu & Khóa sổ',
+              desc: 'KH/PB → Giá vốn → Kết chuyển 911 → Đối chiếu 6 sổ',
+              module: 'general' as ModuleKey,
+              ok: recon.errorCount === 0,
+              badge: company?.lockedUntil ? `Khóa ${formatDateVN(company.lockedUntil)}` : 'Chưa khóa sổ',
+            },
+            {
+              step: 'Bước 5',
+              title: 'Xuất 4 nhóm Báo cáo',
+              desc: 'Tờ khai thuế, BCTC TT99, Công nợ/Kho, Quản trị',
+              module: 'reports' as ModuleKey,
+              ok: b01.isBalanced,
+              badge: b01.isBalanced ? 'B01 cân khớp' : 'Cần rà soát',
+            },
+          ].map((s) => (
+            <button
+              key={s.step}
+              onClick={() => onNavigate(s.module)}
+              className="group flex flex-col justify-between rounded-lg border border-gray-200 bg-slate-50/70 p-2.5 text-left transition hover:border-[#2ca01c] hover:bg-emerald-50/40"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10.5px] font-bold uppercase text-[#2ca01c]">{s.step}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                      s.ok ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
+                    }`}
+                  >
+                    {s.badge}
+                  </span>
+                </div>
+                <div className="mt-1 text-[12.5px] font-bold text-gray-900 group-hover:text-[#2ca01c]">
+                  {s.title}
+                </div>
+                <div className="mt-0.5 text-[11px] leading-snug text-gray-500">{s.desc}</div>
+              </div>
+            </button>
+          ))}
+        </div>
+
+        {/* Interactive 5 Cross-Module Flows */}
+        <div className="mt-3 rounded-lg border border-gray-100 bg-slate-50/80 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11.5px] font-bold uppercase tracking-wide text-gray-600">
+              5 Dòng nghiệp vụ xuyên phân hệ (Trái → Phải → Đổ về Sổ cái):
+            </span>
+            <div className="flex flex-wrap gap-1">
+              {[
+                { id: 'purchase', label: '1. Mua hàng' },
+                { id: 'sales', label: '2. Bán hàng' },
+                { id: 'costing', label: '3. Dịch vụ / Sản xuất' },
+                { id: 'payroll', label: '4. Tiền lương' },
+                { id: 'assets', label: '5. Tài sản CĐ' },
+              ].map((fl) => (
+                <button
+                  key={fl.id}
+                  onClick={() =>
+                    setSelectedFlow(fl.id as 'purchase' | 'sales' | 'costing' | 'payroll' | 'assets')
+                  }
+                  className={`rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
+                    selectedFlow === fl.id
+                      ? 'bg-[#2ca01c] text-white'
+                      : 'bg-white text-gray-600 ring-1 ring-gray-200 hover:text-gray-900'
+                  }`}
+                >
+                  {fl.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            {(
+              {
+                purchase: [
+                  { label: '1. Lập đơn mua / Nhập kho', sub: 'Phân hệ Kho (156/152)', action: () => onCreateVoucher('INVENTORY_IN') },
+                  { label: '2. Ghi nhận Hóa đơn mua & VAT', sub: 'Phân hệ Mua hàng (133/331)', action: () => onCreateVoucher('PURCHASE') },
+                  { label: '3. Chi trả tiền NCC', sub: 'Quỹ / Ngân hàng (331/111,112)', action: () => onCreateVoucher('BANK_PAYMENT') },
+                  { label: '4. Sổ cái & Công nợ phải trả', sub: 'Báo cáo Nợ phải trả', action: () => onNavigate('purchase') },
+                ],
+                sales: [
+                  { label: '1. Chốt đơn & Xuất kho giao hàng', sub: 'Phân hệ Kho (632/156)', action: () => onCreateVoucher('INVENTORY_OUT') },
+                  { label: '2. Lập Hóa đơn bán hàng & VAT', sub: 'Phân hệ Bán hàng (131/511/3331)', action: () => onCreateVoucher('SALE') },
+                  { label: '3. Thu tiền khách hàng', sub: 'Quỹ / Ngân hàng (111,112/131)', action: () => onCreateVoucher('BANK_RECEIPT') },
+                  { label: '4. Sổ cái & Công nợ phải thu', sub: 'Báo cáo Nợ phải thu', action: () => onNavigate('sales') },
+                ],
+                costing: [
+                  { label: '1. Xuất vật tư / Chi phí trực tiếp', sub: 'Kho / Quỹ (Nợ 154)', action: () => onNavigate('costing') },
+                  { label: '2. Gom chi phí dở dang', sub: 'Phân hệ Giá thành (TK 154)', action: () => onNavigate('costing') },
+                  { label: '3. Tính giá thành / Giá vốn DV', sub: '154 → 155 hoặc 632', action: () => onNavigate('costing') },
+                  { label: '4. Nhập kho TP & Sổ cái', sub: 'Kho / Bảng giá thành', action: () => onNavigate('inventory') },
+                ],
+                payroll: [
+                  { label: '1. Chấm công tháng', sub: 'Phân hệ Tiền lương', action: () => onNavigate('payroll') },
+                  { label: '2. Tính lương & trích BH/TNCN', sub: '6411/6421 → 334, 338, 3335', action: () => onNavigate('payroll') },
+                  { label: '3. Thanh toán lương cho NV', sub: 'Quỹ / Ngân hàng (334/1121)', action: () => onCreateVoucher('BANK_PAYMENT') },
+                  { label: '4. Bảng lương & Sổ cái', sub: 'Hội tụ chi phí nhân sự', action: () => onNavigate('reports') },
+                ],
+                assets: [
+                  { label: '1. Mua tài sản cố định', sub: 'Mua hàng / Ngân hàng (211)', action: () => onCreateVoucher('PURCHASE') },
+                  { label: '2. Ghi tăng đưa vào sử dụng', sub: 'Phân hệ TSCĐ & CCDC', action: () => onNavigate('assets') },
+                  { label: '3. Trích khấu hao / Phân bổ kỳ', sub: '6414/6424 → 214, 242', action: () => onNavigate('assets') },
+                  { label: '4. Thanh lý / Nhượng bán', sub: '214, 811 / 211 + 711', action: () => onNavigate('assets') },
+                ],
+              }[selectedFlow]
+            ).map((node, idx, arr) => (
+              <React.Fragment key={node.label}>
+                <button
+                  onClick={node.action}
+                  className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-left transition hover:border-[#2ca01c] hover:bg-emerald-50"
+                >
+                  <div className="text-[12px] font-bold text-gray-900">{node.label}</div>
+                  <div className="text-[10.5px] text-gray-500">{node.sub}</div>
+                </button>
+                {idx < arr.length - 1 && (
+                  <ArrowRight className="h-4 w-4 shrink-0 text-[#2ca01c]" />
+                )}
+              </React.Fragment>
+            ))}
+          </div>
         </div>
       </div>
 

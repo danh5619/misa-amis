@@ -2,14 +2,16 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { FileSpreadsheet, Calculator, CheckCircle2 } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
 import { computeTrialBalance } from '../engine/accountingEngine';
+import { ModuleBlueprintBar } from '../components/ModuleBlueprintBar';
 import { formatDateVN, formatVND, generateId, getNextVoucherNo, todayISO } from '../utils/format';
-import type { JournalLine, Voucher } from '../types/accounting';
+import type { JournalLine, ModuleKey, Voucher } from '../types/accounting';
 
 interface TaxModuleProps {
+  onNavigate?: (m: ModuleKey) => void;
   onEditVoucher?: (v: Voucher) => void;
 }
 
-export const TaxModule: React.FC<TaxModuleProps> = ({ onEditVoucher }) => {
+export const TaxModule: React.FC<TaxModuleProps> = ({ onNavigate, onEditVoucher }) => {
   const { company, accounts, vouchers, saveVoucher, notify } = useAccounting();
   const fiscalYear = company?.fiscalYear ?? 2026;
   const [tab, setTab] = useState<'declaration' | 'in' | 'out'>('declaration');
@@ -203,6 +205,21 @@ export const TaxModule: React.FC<TaxModuleProps> = ({ onEditVoucher }) => {
         </div>
       </div>
 
+      <ModuleBlueprintBar
+        stepBadge="PHÂN HỆ 8/8 • THUẾ GTGT"
+        sourceDocs="Tổng hợp Hóa đơn GTGT mua vào (Mua hàng / Chi phí / QTTU) & bán ra (Bán hàng)"
+        accountsTouched="1331, 1332, 33311"
+        targetReport="Tờ khai thuế GTGT (01/GTGT) & Bảng kê hóa đơn"
+        flowTitle="Liên kết Thuế GTGT"
+        onNavigate={onNavigate}
+        flowSteps={[
+          { label: 'HĐ đầu vào', sublabel: 'Mua hàng / QTTU', module: 'purchase' },
+          { label: 'HĐ đầu ra', sublabel: 'Bán hàng', module: 'sales' },
+          { label: 'Khấu trừ 133 ↔ 33311', sublabel: 'Tờ khai 01/GTGT', module: 'tax', active: true },
+          { label: 'Đối chiếu Thuế ↔ Sổ cái', sublabel: 'Cuối kỳ', module: 'general' },
+        ]}
+      />
+
       {/* Summary Cards */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-lg border border-gray-200 bg-white p-3.5">
@@ -227,6 +244,21 @@ export const TaxModule: React.FC<TaxModuleProps> = ({ onEditVoucher }) => {
           </div>
         </div>
       </div>
+
+      <ModuleBlueprintBar
+        stepBadge="PHÂN HỆ 8/8 • THUẾ GTGT"
+        sourceDocs="Tổng hợp Hóa đơn GTGT mua vào (Mua hàng / Chi phí / QTTU) & bán ra (Bán hàng)"
+        accountsTouched="1331, 1332, 33311"
+        targetReport="Tờ khai thuế GTGT (01/GTGT) & Bảng kê hóa đơn"
+        flowTitle="Liên kết Thuế GTGT"
+        onNavigate={onNavigate}
+        flowSteps={[
+          { label: 'HĐ đầu vào', sublabel: 'Mua hàng / QTTU', module: 'purchase' },
+          { label: 'HĐ đầu ra', sublabel: 'Bán hàng', module: 'sales' },
+          { label: 'Khấu trừ 133 ↔ 33311', sublabel: 'Tờ khai 01/GTGT', module: 'tax', active: true },
+          { label: 'Đối chiếu Thuế ↔ Sổ cái', sublabel: 'Cuối kỳ', module: 'general' },
+        ]}
+      />
 
       {/* Sub-tabs */}
       <div className="flex gap-1 border-b border-gray-200">

@@ -2,9 +2,19 @@ import React, { useEffect, useState } from 'react';
 import { Users, Plus, CheckCircle2, Send, Trash2 } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
 import { buildPayrollRow } from '../engine/accountingEngine';
+import { ModuleBlueprintBar } from '../components/ModuleBlueprintBar';
 import { formatVND, parseSafeNonNegativeNumber } from '../utils/format';
+import type { ModuleKey, VoucherType } from '../types/accounting';
 
-export const PayrollModule: React.FC = () => {
+interface PayrollModuleProps {
+  onNavigate?: (m: ModuleKey) => void;
+  onCreateVoucher?: (type: VoucherType) => void;
+}
+
+export const PayrollModule: React.FC<PayrollModuleProps> = ({
+  onNavigate,
+  onCreateVoucher,
+}) => {
   const {
     partners,
     payrollSheets,
@@ -86,6 +96,21 @@ export const PayrollModule: React.FC = () => {
           </button>
         </div>
       </div>
+
+      <ModuleBlueprintBar
+        stepBadge="PHÂN HỆ 6/8 • TIỀN LƯƠNG"
+        sourceDocs="Bảng chấm công tháng, Hợp đồng lao động, Bảng tính thuế TNCN"
+        accountsTouched="334, 338 (3382/3383/3384/3386), 3335, 6411, 6421"
+        targetReport="Bảng lương chi tiết nhân viên & Chi phí nhân sự Sổ cái"
+        flowTitle="Dòng nghiệp vụ Tiền lương"
+        onNavigate={onNavigate}
+        flowSteps={[
+          { label: 'Chấm công tháng', sublabel: 'Chỉnh ngày công', module: 'payroll', active: true },
+          { label: 'Tính lương & Trích BH/TNCN', sublabel: '6411/6421 → 334, 338', module: 'payroll', active: true },
+          { label: 'Chi trả lương nhân viên', sublabel: 'Quỹ / NH (334/1121)', module: 'bank', onClick: () => onCreateVoucher?.('BANK_PAYMENT') },
+          { label: 'Nộp BHXH & Thuế TNCN', sublabel: '338, 3335 / 1121', module: 'bank', onClick: () => onCreateVoucher?.('BANK_PAYMENT') },
+        ]}
+      />
 
       {/* Sheet selector tabs */}
       <div className="flex flex-wrap items-center gap-2">

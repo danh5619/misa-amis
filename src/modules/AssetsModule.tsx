@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Building2, Plus, Calculator, Trash2, X, Edit3 } from 'lucide-react';
+import { Building2, Plus, Calculator, Trash2, X, Edit3, ArchiveX } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
+import { ModuleBlueprintBar } from '../components/ModuleBlueprintBar';
 import {
   formatDateVN,
   formatVND,
@@ -8,9 +9,21 @@ import {
   parseSafeNonNegativeNumber,
   todayISO,
 } from '../utils/format';
-import type { AssetKind, FixedAsset } from '../types/accounting';
+import type { AssetKind, FixedAsset, JournalLine, ModuleKey, VoucherType } from '../types/accounting';
 
-export const AssetsModule: React.FC = () => {
+interface AssetsModuleProps {
+  onNavigate?: (m: ModuleKey) => void;
+  onCreatePrefilledVoucher?: (
+    type: VoucherType,
+    description: string,
+    lines: JournalLine[]
+  ) => void;
+}
+
+export const AssetsModule: React.FC<AssetsModuleProps> = ({
+  onNavigate,
+  onCreatePrefilledVoucher,
+}) => {
   const { fixedAssets, saveFixedAsset, deleteFixedAsset, postMonthlyDepreciation, notify } =
     useAccounting();
   const [filterKind, setFilterKind] = useState<'ALL' | AssetKind>('ALL');
@@ -76,6 +89,56 @@ export const AssetsModule: React.FC = () => {
     setEditingAsset(null);
   };
 
+  const handleDisposeAsset = async (asset: FixedAsset) => {
+    const { accumulated, remaining } = calcStats(asset);
+    if (
+      !window.confirm(
+        `Thanh lý / Ghi giảm "${asset.name}" (Nguyên giá: ${formatVND(asset.originalCost)} đ, Đã khấu hao: ${formatVND(accumulated)} đ, Giá trị còn lại: ${formatVND(remaining)} đ)?`
+      )
+    ) {
+      return;
+    }
+    await saveFixedAsset({ ...asset, status: 'DISPOSED' });
+    if (onCreatePrefilledVoucher) {
+      const lines: JournalLine[] = [];
+      if (asset.kind === 'TSCD') {
+        if (accumulated > 0) {
+          lines.push({
+            id: generateId('ln'),
+            description: `Xóa hao mòn lũy kế khi thanh lý ${asset.name}`,
+            debitAccount: asset.depreciationAccount,
+            creditAccount: asset.assetAccount,
+            amount: accumulated,
+          });
+        }
+        if (remaining > 0) {
+          lines.push({
+            id: generateId('ln'),
+            description: `Giá trị còn lại TSCĐ thanh lý ghi vào Chi phí khác (${asset.name})`,
+            debitAccount: '811',
+            creditAccount: asset.assetAccount,
+            amount: remaining,
+          });
+        }
+      } else if (remaining > 0) {
+        lines.push({
+          id: generateId('ln'),
+          description: `Phân bổ nốt giá trị CCDC báo hỏng/thanh lý (${asset.name})`,
+          debitAccount: asset.expenseAccount,
+          creditAccount: asset.assetAccount,
+          amount: remaining,
+        });
+      }
+      if (lines.length > 0) {
+        onCreatePrefilledVoucher(
+          'GENERAL',
+          `Thanh lý / Ghi giảm ${asset.kind === 'TSCD' ? 'TSCĐ' : 'CCDC'} ${asset.code} - ${asset.name}`,
+          lines
+        );
+      }
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -118,6 +181,21 @@ export const AssetsModule: React.FC = () => {
         </div>
       </div>
 
+      <ModuleBlueprintBar
+        stepBadge="PHÂN HỆ 5/8 • TÀI SẢN & CÔNG CỤ"
+        sourceDocs="Hồ sơ mua sắm, Biên bản giao nhận TSCĐ/CCDC, Quyết định thanh lý"
+        accountsTouched="211, 213, 214, 242 (đối ứng 6414, 6424, 6423, 811)"
+        targetReport="Bảng khấu hao TSCĐ & Phân bổ CCDC định kỳ"
+        flowTitle="Dòng nghiệp vụ Tài sản"
+        onNavigate={onNavigate}
+        flowSteps={[
+          { label: 'Mua tài sản', sublabel: 'Mua hàng / NH', module: 'purchase' },
+          { label: 'Ghi tăng đưa vào sử dụng', sublabel: 'TSCĐ/CCDC', module: 'assets', active: true, onClick: openNewModal },
+          { label: 'Trích khấu hao / Phân bổ', sublabel: 'Hàng tháng', module: 'assets', active: true, onClick: () => void postMonthlyDepreciation(depMonth) },
+          { label: 'Thanh lý / Ghi giảm', sublabel: '214, 811 / 211', module: 'assets', active: true },
+        ]}
+      />
+
       {/* KPI Cards */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-lg border border-gray-200 bg-white p-3.5">
@@ -133,6 +211,21 @@ export const AssetsModule: React.FC = () => {
           <div className="mt-1 text-[18px] font-bold text-[#2ca01c] num">{formatVND(totalRemaining)} ₫</div>
         </div>
       </div>
+
+      <ModuleBlueprintBar
+        stepBadge="PHÂN HỆ 5/8 • TÀI SẢN & CÔNG CỤ"
+        sourceDocs="Hồ sơ mua sắm, Biên bản giao nhận TSCĐ/CCDC, Quyết định thanh lý"
+        accountsTouched="211, 213, 214, 242 (đối ứng 6414, 6424, 6423, 811)"
+        targetReport="Bảng khấu hao TSCĐ & Phân bổ CCDC định kỳ"
+        flowTitle="Dòng nghiệp vụ Tài sản"
+        onNavigate={onNavigate}
+        flowSteps={[
+          { label: 'Mua tài sản', sublabel: 'Mua hàng / NH', module: 'purchase' },
+          { label: 'Ghi tăng đưa vào sử dụng', sublabel: 'TSCĐ/CCDC', module: 'assets', active: true, onClick: openNewModal },
+          { label: 'Trích khấu hao / Phân bổ', sublabel: 'Hàng tháng', module: 'assets', active: true, onClick: () => void postMonthlyDepreciation(depMonth) },
+          { label: 'Thanh lý / Ghi giảm', sublabel: '214, 811 / 211', module: 'assets', active: true },
+        ]}
+      />
 
       {/* Filter Tabs */}
       <div className="flex gap-1 border-b border-gray-200">
@@ -212,9 +305,18 @@ export const AssetsModule: React.FC = () => {
                     {a.postedMonths.length > 0 ? a.postedMonths.join(', ') : 'Chưa trích'}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                    {a.status === 'ACTIVE' && (
+                      <button
+                        onClick={() => void handleDisposeAsset(a)}
+                        className="rounded p-1 text-amber-600 hover:bg-amber-50"
+                        title="Thanh lý / Ghi giảm tài sản (Bước 4 vòng đời TSCĐ)"
+                      >
+                        <ArchiveX className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     <button
                       onClick={() => setEditingAsset(a)}
-                      className="rounded p-1 text-blue-600 hover:bg-blue-50"
+                      className="ml-1 rounded p-1 text-blue-600 hover:bg-blue-50"
                       title="Sửa tài sản"
                     >
                       <Edit3 className="h-3.5 w-3.5" />

@@ -348,6 +348,27 @@ export interface FullBackupPayload {
   urgentTaskStates?: UrgentTaskState[];
 }
 
+export interface ReconciliationCheck {
+  id: string;
+  name: string;
+  accounts: string;
+  subLedgerValue: number;
+  generalLedgerValue: number;
+  difference: number;
+  status: 'OK' | 'WARNING' | 'ERROR';
+  detail: string;
+  targetModule: ModuleKey;
+}
+
+export interface CrossReconciliationReport {
+  checks: ReconciliationCheck[];
+  allPassed: boolean;
+  errorCount: number;
+  warningCount: number;
+  draftVoucherCount: number;
+  negativeStockItems: { code: string; name: string; closingQty: number }[];
+}
+
 export type ModuleKey =
   | 'dashboard'
   | 'cash'
@@ -355,6 +376,7 @@ export type ModuleKey =
   | 'purchase'
   | 'sales'
   | 'inventory'
+  | 'costing'
   | 'tax'
   | 'assets'
   | 'payroll'

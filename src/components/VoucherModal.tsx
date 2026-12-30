@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Plus, Trash2, Calculator, Printer, FileText, Sparkles, Lock, Paperclip, BellRing, Lightbulb } from 'lucide-react';
+import { X, Plus, Trash2, Calculator, Printer, FileText, Sparkles, Lock, Paperclip, BellRing, Lightbulb, AlertTriangle } from 'lucide-react';
 import type {
   AttachedDocument,
   DocumentKind,
@@ -10,7 +10,12 @@ import type {
   VoucherType,
 } from '../types/accounting';
 import { useAccounting } from '../context/AccountingContext';
-import { computeInventorySummary, computeVoucherNetImpact } from '../engine/accountingEngine';
+import {
+  computeInventorySummary,
+  computePartnerDebt,
+  computeTrialBalance,
+  computeVoucherNetImpact,
+} from '../engine/accountingEngine';
 import {
   DOCUMENT_KIND_LABELS,
   formatDateVN,
@@ -172,6 +177,94 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
       ),
     [inventoryItems, vouchers, initialVoucher?.id, company?.costingMethod]
   );
+
+  // Real-time workflow & sequence guardrails (negative stock, negative cash, out-of-order payments)
+  const workflowWarnings = useMemo(() => {
+    const warns: { level: 'ERROR' | 'WARNING'; text: string }[] = [];
+    const otherVouchers = vouchers.filter((v) => v.id !== initialVoucher?.id);
+    const validLines = lines.filter((l) => Number.isFinite(l.amount) && l.amount > 0);
+    if (validLines.length === 0) return warns;
+
+    // 1. Check negative stock (xuất bán khi chưa nhập kho / vượt tồn kho)
+    const outQtyByItem = new Map<string, number>();
+    for (const l of validLines) {
+      if (!l.inventoryItemId || !l.quantity || l.quantity <= 0) continue;
+      const isOut =
+        l.inventoryDirection === 'OUT' ||
+        (!l.inventoryDirection &&
+          (voucherType === 'SALE' ||
+            voucherType === 'INVENTORY_OUT' ||
+            l.creditAccount.startsWith('15')));
+      if (isOut) {
+        outQtyByItem.set(l.inventoryItemId, (outQtyByItem.get(l.inventoryItemId) ?? 0) + l.quantity);
+      }
+    }
+    for (const [itemId, qty] of outQtyByItem.entries()) {
+      const row = inventorySummary.find((r) => r.item.id === itemId);
+      if (row && qty > row.closingQty) {
+        warns.push({
+          level: 'ERROR',
+          text: `Cảnh báo ÂM KHO: Hàng "${row.item.code} - ${row.item.name}" hiện chỉ còn tồn ${row.closingQty} ${row.item.unit}, nhưng bạn đang xuất ${qty}. Theo quy trình đúng, cần lập Phiếu nhập kho trước khi xuất bán để tránh âm kho và sai giá vốn!`,
+        });
+      }
+    }
+
+    // 2. Check negative cash fund (chi vượt tồn quỹ tiền mặt 1111)
+    const cashOut = validLines
+      .filter((l) => l.creditAccount.startsWith('111'))
+      .reduce((s, l) => s + l.amount, 0);
+    const cashIn = validLines
+      .filter((l) => l.debitAccount.startsWith('111'))
+      .reduce((s, l) => s + l.amount, 0);
+    if (cashOut > cashIn) {
+      const tbOther = computeTrialBalance(accounts, otherVouchers);
+      const r111 = tbOther.rows.find((r) => r.code === '111');
+      const availCash = (r111?.closingDebit ?? 0) - (r111?.closingCredit ?? 0);
+      if (availCash + cashIn - cashOut < 0) {
+        warns.push({
+          level: 'ERROR',
+          text: `Cảnh báo ÂM QUỸ TIỀN MẶT (TK 111): Tồn quỹ hiện tại ${formatVND(availCash)} đ, sau chứng từ này sẽ âm ${formatVND(Math.abs(availCash + cashIn - cashOut))} đ. Cần Rút tiền gửi NH hoặc Thu tiền trước khi chi!`,
+        });
+      }
+    }
+
+    // 3. Check out-of-order supplier payment before purchase invoice (chi tiền NCC khi chưa có công nợ 331)
+    if (partnerId) {
+      const pay331 = validLines
+        .filter((l) => l.debitAccount.startsWith('331'))
+        .reduce((s, l) => s + l.amount, 0);
+      if (pay331 > 0 && (voucherType === 'CASH_PAYMENT' || voucherType === 'BANK_PAYMENT')) {
+        const debt331 = computePartnerDebt(partners, otherVouchers, '331').find(
+          (d) => d.partnerId === partnerId
+        );
+        const currentPayable = Math.max(0, debt331?.closingBalance ?? 0);
+        if (pay331 > currentPayable) {
+          warns.push({
+            level: 'WARNING',
+            text: `Lưu ý quy trình Mua hàng: NCC này hiện có dư Có TK 331 là ${formatVND(currentPayable)} đ (nhỏ hơn số chi ${formatVND(pay331)} đ). Hãy kiểm tra xem đã nhập Hóa đơn mua hàng trước chưa — nếu là đặt cọc/ứng trước cho NCC (331 dư Nợ) thì có thể tiếp tục ghi sổ.`,
+          });
+        }
+      }
+
+      const collect131 = validLines
+        .filter((l) => l.creditAccount.startsWith('131'))
+        .reduce((s, l) => s + l.amount, 0);
+      if (collect131 > 0 && (voucherType === 'CASH_RECEIPT' || voucherType === 'BANK_RECEIPT')) {
+        const debt131 = computePartnerDebt(partners, otherVouchers, '131').find(
+          (d) => d.partnerId === partnerId
+        );
+        const currentReceivable = Math.max(0, debt131?.closingBalance ?? 0);
+        if (collect131 > currentReceivable) {
+          warns.push({
+            level: 'WARNING',
+            text: `Lưu ý quy trình Bán hàng: Khách hàng này hiện có dư Nợ TK 131 là ${formatVND(currentReceivable)} đ (nhỏ hơn số thu ${formatVND(collect131)} đ). Nếu khách ứng trước theo hợp đồng (131 dư Có) thì tiếp tục, ngược lại hãy lập Hóa đơn bán hàng trước.`,
+          });
+        }
+      }
+    }
+
+    return warns;
+  }, [lines, voucherType, partnerId, accounts, partners, vouchers, initialVoucher?.id, inventorySummary]);
 
   // Keyboard shortcuts: Esc to close, Ctrl+S to save
   useEffect(() => {
@@ -467,6 +560,14 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
     if (hasInvoice && !invoiceNo.trim()) {
       notify('Bạn đã tích "Kèm Hóa đơn GTGT" nhưng chưa nhập Số hóa đơn (hoặc bỏ tích nếu không có HĐ).', 'error');
       return;
+    }
+
+    const blockingWarnings = workflowWarnings.filter((w) => w.level === 'ERROR');
+    if (status === 'POSTED' && blockingWarnings.length > 0) {
+      const ok = window.confirm(
+        `Phát hiện cảnh báo quy trình kế toán:\n- ${blockingWarnings.map((w) => w.text).join('\n- ')}\n\nBạn có chắc chắn vẫn muốn ghi sổ chứng từ này? (Nên chọn Hủy để kiểm tra lại thứ tự nghiệp vụ)`
+      );
+      if (!ok) return;
     }
 
     const partner = partners.find((p) => p.id === partnerId);
@@ -903,6 +1004,29 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
                     </button>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {/* Live Workflow & Sequence Guardrail Banner */}
+            {workflowWarnings.length > 0 && (
+              <div className="space-y-1.5">
+                {workflowWarnings.map((w, idx) => (
+                  <div
+                    key={idx}
+                    className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-[12px] ${
+                      w.level === 'ERROR'
+                        ? 'border-rose-300 bg-rose-50 text-rose-900'
+                        : 'border-amber-300 bg-amber-50 text-amber-950'
+                    }`}
+                  >
+                    <AlertTriangle
+                      className={`mt-0.5 h-4 w-4 shrink-0 ${
+                        w.level === 'ERROR' ? 'text-rose-600' : 'text-amber-600'
+                      }`}
+                    />
+                    <span>{w.text}</span>
+                  </div>
+                ))}
               </div>
             )}
 

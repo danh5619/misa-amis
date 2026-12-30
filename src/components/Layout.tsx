@@ -24,6 +24,7 @@ import {
   ChevronLeft,
   ChevronRight,
   BellRing,
+  Factory,
 } from 'lucide-react';
 import type { ModuleKey, VoucherType } from '../types/accounting';
 import { useAccounting } from '../context/AccountingContext';
@@ -43,20 +44,25 @@ interface LayoutProps {
 }
 
 const NAV_ITEMS: { key: ModuleKey; label: string; icon: React.FC<{ className?: string }>; section?: string }[] = [
-  { key: 'dashboard', label: 'Tổng quan', icon: LayoutDashboard },
-  { key: 'cash', label: 'Tiền mặt', icon: Wallet },
-  { key: 'bank', label: 'Tiền gửi', icon: Landmark },
-  { key: 'purchase', label: 'Mua hàng', icon: ShoppingCart },
-  { key: 'sales', label: 'Bán hàng', icon: Receipt },
-  { key: 'inventory', label: 'Quản lý kho', icon: Package },
-  { key: 'tax', label: 'Thuế GTGT', icon: FileSpreadsheet },
-  { key: 'assets', label: 'TSCĐ & CCDC', icon: Building2 },
-  { key: 'payroll', label: 'Tiền lương', icon: Users },
-  { key: 'general', label: 'Tổng hợp', icon: BookOpen },
-  { key: 'reports', label: 'Báo cáo & Sổ sách', icon: BarChart3 },
-  { key: 'catalog', label: 'Danh mục', icon: FolderTree },
-  { key: 'practice', label: 'Thực hành định khoản', icon: GraduationCap },
+  { key: 'dashboard', label: 'Tổng quan & Bản đồ 5 bước', icon: LayoutDashboard, section: 'TỔNG QUAN' },
+  // Bước 1: Khai báo ban đầu
+  { key: 'catalog', label: 'Danh mục & Số dư đầu kỳ', icon: FolderTree, section: 'BƯỚC 1 • KHAI BÁO BAN ĐẦU' },
   { key: 'settings', label: 'Thiết lập & Sao lưu', icon: Settings },
+  // Bước 2: 8 phân hệ nghiệp vụ hằng ngày
+  { key: 'purchase', label: 'Mua hàng (331)', icon: ShoppingCart, section: 'BƯỚC 2 • 8 PHÂN HỆ NGHIỆP VỤ' },
+  { key: 'sales', label: 'Bán hàng (131)', icon: Receipt },
+  { key: 'inventory', label: 'Quản lý kho (156/632)', icon: Package },
+  { key: 'cash', label: 'Quỹ tiền mặt (111)', icon: Wallet },
+  { key: 'bank', label: 'Tiền gửi NH (112)', icon: Landmark },
+  { key: 'assets', label: 'Tài sản & CCDC (211/242)', icon: Building2 },
+  { key: 'payroll', label: 'Tiền lương (334/338)', icon: Users },
+  { key: 'costing', label: 'Giá thành (154→155/632)', icon: Factory },
+  { key: 'tax', label: 'Thuế GTGT (133/3331)', icon: FileSpreadsheet },
+  // Bước 3 & 4: Sổ cái hội tụ, cuối kỳ & đối chiếu khóa sổ
+  { key: 'general', label: 'Tổng hợp, Đối chiếu & Khóa sổ', icon: BookOpen, section: 'BƯỚC 3–4 • SỔ CÁI & CUỐI KỲ' },
+  // Bước 5: Ra kết quả báo cáo & thực hành
+  { key: 'reports', label: 'Báo cáo & Sổ sách', icon: BarChart3, section: 'BƯỚC 5 • BÁO CÁO & THỰC HÀNH' },
+  { key: 'practice', label: 'Thực hành định khoản', icon: GraduationCap },
 ];
 
 export const Layout: React.FC<LayoutProps> = ({
@@ -152,40 +158,46 @@ export const Layout: React.FC<LayoutProps> = ({
           </button>
         </div>
 
-        {/* Navigation Items */}
-        <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-2.5">
+        {/* Navigation Items grouped by the 5-Step Accounting Software Lifecycle */}
+        <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-2">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeModule === item.key;
             return (
-              <button
-                key={item.key}
-                onClick={() => {
-                  onSelectModule(item.key);
-                  setMobileOpen(false);
-                }}
-                title={collapsed ? item.label : undefined}
-                className={`group relative flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${
-                  active
-                    ? 'bg-[#58595d] text-white'
-                    : 'text-gray-300 hover:bg-[#4b4d52] hover:text-white'
-                }`}
-              >
-                {active && (
-                  <span className="absolute inset-y-1 left-0 w-1 rounded-r bg-[#2ca01c]" />
+              <React.Fragment key={item.key}>
+                {item.section && !collapsed && (
+                  <div className="mt-2.5 mb-1 px-2.5 text-[9.5px] font-bold tracking-wider text-gray-400/90 uppercase first:mt-0.5">
+                    {item.section}
+                  </div>
                 )}
-                <Icon
-                  className={`h-[18px] w-[18px] shrink-0 ${
-                    active ? 'text-[#4ade80]' : 'text-gray-400 group-hover:text-white'
+                <button
+                  onClick={() => {
+                    onSelectModule(item.key);
+                    setMobileOpen(false);
+                  }}
+                  title={collapsed ? item.label : undefined}
+                  className={`group relative flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[12.5px] font-medium transition-colors ${
+                    active
+                      ? 'bg-[#58595d] text-white'
+                      : 'text-gray-300 hover:bg-[#4b4d52] hover:text-white'
                   }`}
-                />
-                {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
-                {!collapsed && item.key === 'practice' && (
-                  <span className="rounded-full bg-[#2ca01c]/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                    {completedCount}/{PRACTICE_EXERCISES.length}
-                  </span>
-                )}
-              </button>
+                >
+                  {active && (
+                    <span className="absolute inset-y-1 left-0 w-1 rounded-r bg-[#2ca01c]" />
+                  )}
+                  <Icon
+                    className={`h-[17px] w-[17px] shrink-0 ${
+                      active ? 'text-[#4ade80]' : 'text-gray-400 group-hover:text-white'
+                    }`}
+                  />
+                  {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
+                  {!collapsed && item.key === 'practice' && (
+                    <span className="rounded-full bg-[#2ca01c]/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                      {completedCount}/{PRACTICE_EXERCISES.length}
+                    </span>
+                  )}
+                </button>
+              </React.Fragment>
             );
           })}
         </nav>

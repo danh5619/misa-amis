@@ -3,17 +3,20 @@ import { Plus, Wallet, Landmark, BookOpen, ArrowDownCircle, ArrowUpCircle } from
 import { useAccounting } from '../context/AccountingContext';
 import { computeGeneralLedger } from '../engine/accountingEngine';
 import { VoucherTable } from '../components/VoucherTable';
+import { ModuleBlueprintBar } from '../components/ModuleBlueprintBar';
 import { formatDateVN, formatVND } from '../utils/format';
-import type { Voucher, VoucherType } from '../types/accounting';
+import type { ModuleKey, Voucher, VoucherType } from '../types/accounting';
 
 interface CashBankModuleProps {
   mode: 'cash' | 'bank';
+  onNavigate?: (m: ModuleKey) => void;
   onCreateVoucher: (type: VoucherType) => void;
   onEditVoucher: (v: Voucher) => void;
 }
 
 export const CashBankModule: React.FC<CashBankModuleProps> = ({
   mode,
+  onNavigate,
   onCreateVoucher,
   onEditVoucher,
 }) => {
@@ -84,6 +87,20 @@ export const CashBankModule: React.FC<CashBankModuleProps> = ({
           </button>
         </div>
       </div>
+
+      <ModuleBlueprintBar
+        stepBadge="PHÂN HỆ 4/8 • QUỸ & NGÂN HÀNG"
+        sourceDocs={isCash ? 'Phiếu thu (PT), Phiếu chi (PC)' : 'Giấy báo Có (BC), Giấy báo Nợ / Ủy nhiệm chi (BN)'}
+        accountsTouched={isCash ? '1111, 1112 (đối ứng 131, 331, 141, 1121)' : '1121, 1122 (đối ứng 131, 331, 333, 332, 1111)'}
+        targetReport={isCash ? 'Sổ quỹ tiền mặt & Lưu chuyển tiền tệ B03-DN' : 'Sổ tiền gửi ngân hàng & Lưu chuyển tiền tệ B03-DN'}
+        onNavigate={onNavigate}
+        flowTitle="Liên kết thanh toán"
+        flowSteps={[
+          { label: 'Chứng từ Mua / Bán có HĐ', sublabel: '331 / 131', module: 'purchase' },
+          { label: isCash ? 'Thu / Chi tại Quỹ' : 'Báo Có / Báo Nợ NH', sublabel: isCash ? 'TK 111' : 'TK 112', module: isCash ? 'cash' : 'bank', active: true },
+          { label: 'Đối chiếu Quỹ/NH ↔ Sổ cái', sublabel: 'Cuối kỳ', module: 'general' },
+        ]}
+      />
 
       {/* Summary Strip */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">

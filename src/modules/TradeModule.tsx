@@ -3,17 +3,20 @@ import { Plus, ShoppingCart, Receipt, Users } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
 import { computePartnerDebt } from '../engine/accountingEngine';
 import { VoucherTable } from '../components/VoucherTable';
+import { ModuleBlueprintBar } from '../components/ModuleBlueprintBar';
 import { formatVND } from '../utils/format';
-import type { Voucher, VoucherType } from '../types/accounting';
+import type { ModuleKey, Voucher, VoucherType } from '../types/accounting';
 
 interface TradeModuleProps {
   mode: 'purchase' | 'sales';
+  onNavigate?: (m: ModuleKey) => void;
   onCreateVoucher: (type: VoucherType) => void;
   onEditVoucher: (v: Voucher) => void;
 }
 
 export const TradeModule: React.FC<TradeModuleProps> = ({
   mode,
+  onNavigate,
   onCreateVoucher,
   onEditVoucher,
 }) => {
@@ -91,6 +94,30 @@ export const TradeModule: React.FC<TradeModuleProps> = ({
           </button>
         </div>
       </div>
+
+      <ModuleBlueprintBar
+        stepBadge={isPurchase ? 'PHÂN HỆ 1/8 • MUA HÀNG' : 'PHÂN HỆ 2/8 • BÁN HÀNG'}
+        sourceDocs={isPurchase ? 'Đơn mua hàng, Hóa đơn GTGT mua vào' : 'Đơn bán hàng, Hóa đơn GTGT bán ra'}
+        accountsTouched={isPurchase ? '152, 156, 133, 331' : '131, 511, 3331 (và 632/156)'}
+        targetReport={isPurchase ? 'Báo cáo Nợ phải trả NCC & Tờ khai GTGT' : 'Báo cáo Nợ phải thu KH & KQKD B02-DN'}
+        flowTitle={isPurchase ? 'Dòng nghiệp vụ Mua hàng' : 'Dòng nghiệp vụ Bán hàng'}
+        onNavigate={onNavigate}
+        flowSteps={
+          isPurchase
+            ? [
+                { label: 'Nhập kho hàng về', sublabel: 'Kho', module: 'inventory', onClick: () => onCreateVoucher('INVENTORY_IN') },
+                { label: 'Hóa đơn mua & Công nợ', sublabel: 'Mua hàng', module: 'purchase', active: true, onClick: () => onCreateVoucher('PURCHASE') },
+                { label: 'Trả tiền NCC', sublabel: 'Quỹ / NH', module: 'bank', onClick: () => onCreateVoucher('BANK_PAYMENT') },
+                { label: 'Sổ cái & Phải trả', sublabel: 'Sổ sách', module: 'reports' },
+              ]
+            : [
+                { label: 'Xuất kho giao hàng', sublabel: 'Kho', module: 'inventory', onClick: () => onCreateVoucher('INVENTORY_OUT') },
+                { label: 'Hóa đơn bán & Doanh thu', sublabel: 'Bán hàng', module: 'sales', active: true, onClick: () => onCreateVoucher('SALE') },
+                { label: 'Thu tiền khách hàng', sublabel: 'Quỹ / NH', module: 'bank', onClick: () => onCreateVoucher('BANK_RECEIPT') },
+                { label: 'Sổ cái & Phải thu', sublabel: 'Sổ sách', module: 'reports' },
+              ]
+        }
+      />
 
       {/* KPI Strip */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

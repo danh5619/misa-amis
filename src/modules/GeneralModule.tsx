@@ -12,20 +12,31 @@ import {
   Paperclip,
   Edit3,
   Trash2,
+  ShieldCheck,
+  AlertTriangle,
+  CheckCircle2,
+  XCircle,
 } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
-import { computeEmployeeAdvances, generateClosingLines } from '../engine/accountingEngine';
+import {
+  computeCrossReconciliation,
+  computeEmployeeAdvances,
+  generateClosingLines,
+} from '../engine/accountingEngine';
 import { VoucherTable } from '../components/VoucherTable';
+import { ModuleBlueprintBar } from '../components/ModuleBlueprintBar';
 import { formatDateVN, formatVND, todayISO } from '../utils/format';
-import type { Voucher, VoucherType } from '../types/accounting';
+import type { ModuleKey, Voucher, VoucherType } from '../types/accounting';
 
 interface GeneralModuleProps {
+  onNavigate?: (m: ModuleKey) => void;
   onCreateVoucher: (type: VoucherType) => void;
   onEditVoucher: (v: Voucher) => void;
   onOpenAdvanceSettlement: (employeeId?: string) => void;
 }
 
 export const GeneralModule: React.FC<GeneralModuleProps> = ({
+  onNavigate,
   onCreateVoucher,
   onEditVoucher,
   onOpenAdvanceSettlement,
@@ -34,6 +45,7 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
     company,
     accounts,
     partners,
+    inventoryItems,
     vouchers,
     deleteVoucher,
     toggleVoucherStatus,
@@ -41,7 +53,7 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
     updateCompany,
   } = useAccounting();
 
-  const [tab, setTab] = useState<'vouchers' | 'advances' | 'closing'>('vouchers');
+  const [tab, setTab] = useState<'vouchers' | 'advances' | 'closing' | 'reconcile'>('vouchers');
   const fiscalYear = company?.fiscalYear ?? 2026;
   const [closingDate, setClosingDate] = useState(`${fiscalYear}-12-31`);
   const [lockDate, setLockDate] = useState(company?.lockedUntil ?? `${fiscalYear}-01-31`);
@@ -71,12 +83,47 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
     [vouchers]
   );
 
+  const recon = useMemo(
+    () =>
+      computeCrossReconciliation(
+        accounts,
+        partners,
+        inventoryItems,
+        vouchers,
+        company?.costingMethod ?? 'BQGQ'
+      ),
+    [accounts, partners, inventoryItems, vouchers, company?.costingMethod]
+  );
+
   const handleLockToggle = async () => {
     if (!company) return;
     if (company.lockedUntil) {
       await updateCompany({ ...company, lockedUntil: undefined });
     } else {
-      await updateCompany({ ...company, lockedUntil: lockDate || todayISO() });
+      const targetLock = lockDate || todayISO();
+      const lockCheck = computeCrossReconciliation(
+        accounts,
+        partners,
+        inventoryItems,
+        vouchers,
+        company.costingMethod ?? 'BQGQ',
+        targetLock
+      );
+      if (!lockCheck.allPassed) {
+        const issues: string[] = [];
+        if (lockCheck.errorCount > 0) issues.push(`${lockCheck.errorCount} lỗi nghiêm trọng`);
+        if (lockCheck.warningCount > 0) issues.push(`${lockCheck.warningCount} chênh lệch đối chiếu`);
+        if (lockCheck.draftVoucherCount > 0)
+          issues.push(`${lockCheck.draftVoucherCount} chứng từ nháp chưa ghi sổ`);
+        const ok = window.confirm(
+          `⚠️ Đối chiếu chéo trước khi khóa sổ đến ${formatDateVN(targetLock)} phát hiện: ${issues.join(', ')}.\n\nTheo nguyên tắc kế toán, nên kiểm tra tab "Đối chiếu chéo & Khóa sổ" trước khi khóa.\nBạn vẫn muốn khóa sổ ngay?`
+        );
+        if (!ok) {
+          setTab('reconcile');
+          return;
+        }
+      }
+      await updateCompany({ ...company, lockedUntil: targetLock });
     }
   };
 
@@ -112,6 +159,21 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
           </button>
         </div>
       </div>
+
+      <ModuleBlueprintBar
+        stepBadge="BƯỚC 3 & 4 • SỔ CÁI HỘI TỤ, CUỐI KỲ & ĐỐI CHIẾU"
+        sourceDocs="Chứng từ NVK, Quyết toán tạm ứng (QTTU), Bút toán kết chuyển 911"
+        accountsTouched="Toàn hệ thống Sổ cái (141, 335, 911, 4212)"
+        targetReport="Bảng Cân đối phát sinh, Đối chiếu 6 sổ & Khóa sổ kỳ kế toán"
+        flowTitle="Chu trình 4 bước làm cuối kỳ đúng trình tự"
+        onNavigate={onNavigate}
+        flowSteps={[
+          { label: 'Khấu hao TSCĐ & Phân bổ CCDC', sublabel: 'Tài sản', module: 'assets' },
+          { label: 'Tính giá vốn & Giá thành', sublabel: 'Kho / Giá thành', module: 'costing' },
+          { label: 'Kết chuyển lãi lỗ 911', sublabel: 'Tổng hợp', module: 'general', active: tab === 'closing', onClick: () => setTab('closing') },
+          { label: 'Đối chiếu chéo 6 sổ & Khóa sổ', sublabel: 'Bắt buộc', module: 'general', active: tab === 'reconcile', onClick: () => setTab('reconcile') },
+        ]}
+      />
 
       {/* Period Lock Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-[12.5px]">
@@ -185,6 +247,32 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
         >
           <RefreshCw className="h-3.5 w-3.5" />
           Kết chuyển lãi lỗ cuối kỳ ({closingPreview.lines.length} bút toán chờ)
+        </button>
+        <button
+          onClick={() => setTab('reconcile')}
+          className={`flex items-center gap-1.5 border-b-2 px-4 py-2 text-[13px] font-semibold ${
+            tab === 'reconcile'
+              ? 'border-[#2ca01c] text-[#2ca01c]'
+              : 'border-transparent text-gray-500 hover:text-gray-800'
+          }`}
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+          Đối chiếu chéo 6 sổ trước khóa sổ
+          <span
+            className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+              recon.errorCount > 0
+                ? 'bg-rose-100 text-rose-700'
+                : recon.warningCount > 0 || recon.draftVoucherCount > 0
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-emerald-100 text-emerald-700'
+            }`}
+          >
+            {recon.errorCount > 0
+              ? `${recon.errorCount} lỗi`
+              : recon.warningCount > 0
+                ? `${recon.warningCount} lưu ý`
+                : 'Khớp'}
+          </span>
         </button>
       </div>
 
@@ -478,6 +566,124 @@ export const GeneralModule: React.FC<GeneralModuleProps> = ({
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {tab === 'reconcile' && (
+        <div className="space-y-4 rounded-lg border border-gray-200 bg-white p-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-[15px] font-bold text-gray-900">
+                Kiểm soát bắt buộc trước khóa sổ: Đối chiếu chéo Sổ chi tiết ↔ Sổ cái tổng hợp
+              </h3>
+              <p className="text-[12px] text-gray-500">
+                Đảm bảo 6 phân hệ chi tiết (Cân đối CĐPS/B01, Quỹ 111, Ngân hàng 112, Công nợ 131/331, Kho 15x, Thuế GTGT 133/3331) khớp tuyệt đối với Sổ cái.
+              </p>
+            </div>
+            <div
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-bold ${
+                recon.allPassed
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : recon.errorCount > 0
+                    ? 'bg-rose-100 text-rose-800'
+                    : 'bg-amber-100 text-amber-900'
+              }`}
+            >
+              {recon.allPassed ? (
+                <>
+                  <CheckCircle2 className="h-4 w-4" /> Sẵn sàng khóa sổ kỳ kế toán!
+                </>
+              ) : (
+                <>
+                  <AlertTriangle className="h-4 w-4" /> Còn {recon.errorCount} lỗi &{' '}
+                  {recon.warningCount} lưu ý ({recon.draftVoucherCount} chứng từ nháp)
+                </>
+              )}
+            </div>
+          </div>
+
+          {recon.draftVoucherCount > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-950">
+              <span>
+                <strong>Lưu ý:</strong> Hiện có <strong>{recon.draftVoucherCount}</strong> chứng từ đang ở trạng thái <strong>Chờ ghi sổ (DRAFT)</strong> nên chưa lên Sổ cái & Báo cáo tài chính.
+              </span>
+              <button
+                onClick={() => setTab('vouchers')}
+                className="rounded bg-amber-600 px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-amber-700"
+              >
+                Xem & Ghi sổ chứng từ →
+              </button>
+            </div>
+          )}
+
+          <div className="overflow-x-auto rounded-lg border border-gray-200">
+            <table className="w-full border-collapse text-left text-[12.5px]">
+              <thead className="bg-[#f3f5f8] text-[11.5px] font-semibold uppercase text-gray-600">
+                <tr>
+                  <th className="px-3 py-2.5">Hạng mục đối chiếu</th>
+                  <th className="px-3 py-2.5">TK liên quan</th>
+                  <th className="px-3 py-2.5 text-right">Sổ chi tiết / Bảng kê</th>
+                  <th className="px-3 py-2.5 text-right">Sổ cái tổng hợp</th>
+                  <th className="px-3 py-2.5 text-right">Chênh lệch</th>
+                  <th className="px-3 py-2.5 text-center">Kết quả</th>
+                  <th className="px-3 py-2.5 text-right">Xử lý</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {recon.checks.map((c) => (
+                  <tr key={c.id} className="hover:bg-gray-50">
+                    <td className="px-3 py-2.5">
+                      <div className="font-semibold text-gray-900">{c.name}</div>
+                      <div className="mt-0.5 text-[11.5px] text-gray-500">{c.detail}</div>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11.5px] text-[#0075c0]">
+                      {c.accounts}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold num">
+                      {formatVND(c.subLedgerValue)} ₫
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold num">
+                      {formatVND(c.generalLedgerValue)} ₫
+                    </td>
+                    <td
+                      className={`whitespace-nowrap px-3 py-2.5 text-right font-bold num ${
+                        c.difference > 10 ? 'text-rose-600' : 'text-emerald-700'
+                      }`}
+                    >
+                      {formatVND(c.difference)} ₫
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-center">
+                      {c.status === 'OK' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                          <CheckCircle2 className="h-3 w-3" /> Khớp 100%
+                        </span>
+                      )}
+                      {c.status === 'WARNING' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                          <AlertTriangle className="h-3 w-3" /> Cần rà soát
+                        </span>
+                      )}
+                      {c.status === 'ERROR' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">
+                          <XCircle className="h-3 w-3" /> Lỗi nghiêm trọng
+                        </span>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                      {onNavigate && (
+                        <button
+                          onClick={() => onNavigate(c.targetModule)}
+                          className="rounded border border-gray-300 bg-white px-2 py-1 text-[11.5px] font-semibold text-gray-700 hover:border-[#2ca01c] hover:text-[#2ca01c]"
+                        >
+                          Mở phân hệ →
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

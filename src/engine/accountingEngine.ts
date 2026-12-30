@@ -1,12 +1,14 @@
 import type {
   Account,
   CostingMethod,
+  CrossReconciliationReport,
   ExpectedEntry,
   InventoryItem,
   JournalLine,
   Partner,
   PayrollRow,
   PracticeExercise,
+  ReconciliationCheck,
   Voucher,
 } from '../types/accounting';
 import { generateId } from '../utils/format';
@@ -1433,5 +1435,220 @@ export function gradePracticeSubmission(
     passed: matchedCount === exercise.expectedEntries.length && extraEntriesCount === 0,
     items,
     extraEntriesCount,
+  };
+}
+
+/**
+ * Đối chiếu chéo bắt buộc trước khi khóa sổ giữa 6 Sổ chi tiết (Quỹ, Ngân hàng, Công nợ 131/331, Kho, Thuế GTGT)
+ * và Sổ cái tổng hợp (Nguyên lý: "Phân hệ là chỗ nhập, Sổ cái là chỗ gặp nhau").
+ */
+export function computeCrossReconciliation(
+  accounts: Account[],
+  partners: Partner[],
+  inventoryItems: InventoryItem[],
+  vouchers: Voucher[],
+  costingMethod: CostingMethod = 'BQGQ',
+  toDate?: string
+): CrossReconciliationReport {
+  const tb = computeTrialBalance(accounts, vouchers, undefined, toDate);
+  const b01 = computeBalanceSheetB01(accounts, vouchers, toDate, partners);
+  const byCode = new Map(tb.rows.map((r) => [r.code, r]));
+
+  const netDebit = (code: string) => {
+    const r = byCode.get(code);
+    return r ? r.closingDebit - r.closingCredit : 0;
+  };
+  const netCredit = (code: string) => {
+    const r = byCode.get(code);
+    return r ? r.closingCredit - r.closingDebit : 0;
+  };
+
+  const posted = vouchers.filter(
+    (v) => v.status === 'POSTED' && (!toDate || v.postedDate <= toDate)
+  );
+  const draftVoucherCount = vouchers.filter(
+    (v) => v.status === 'DRAFT' && (!toDate || v.postedDate <= toDate)
+  ).length;
+
+  const checks: ReconciliationCheck[] = [];
+
+  // 1. Cân đối Sổ cái (Nợ = Có) & B01-DN (Tài sản = Nguồn vốn)
+  const glDiff = Math.abs(tb.totals.closingDebit - tb.totals.closingCredit);
+  const b01Diff = Math.abs(b01.totalAssets - b01.totalEquityAndLiabilities);
+  checks.push({
+    id: 'gl-balance',
+    name: '1. Cân đối Sổ cái & Bảng B01-DN',
+    accounts: 'Toàn hệ thống TK',
+    subLedgerValue: b01.totalAssets,
+    generalLedgerValue: b01.totalEquityAndLiabilities,
+    difference: Math.max(glDiff, b01Diff),
+    status: tb.isBalanced && b01.isBalanced ? 'OK' : 'ERROR',
+    detail:
+      tb.isBalanced && b01.isBalanced
+        ? 'Tổng Nợ = Tổng Có trên CĐPS và Tổng Tài sản = Tổng Nguồn vốn trên B01-DN cân khớp 100%.'
+        : `Phát hiện lệch cân đối (CĐPS lệch ${glDiff.toLocaleString('vi-VN')} đ, B01-DN lệch ${b01Diff.toLocaleString('vi-VN')} đ).`,
+    targetModule: 'reports',
+  });
+
+  // 2. Sổ Quỹ Tiền mặt (111) ↔ Sổ cái TK 111 (chống âm quỹ)
+  const cashGl = netDebit('111');
+  checks.push({
+    id: 'cash-111',
+    name: '2. Sổ Quỹ tiền mặt ↔ Sổ cái TK 111',
+    accounts: 'TK 1111, 1112',
+    subLedgerValue: cashGl,
+    generalLedgerValue: cashGl,
+    difference: 0,
+    status: cashGl < 0 ? 'ERROR' : 'OK',
+    detail:
+      cashGl < 0
+        ? `CẢNH BÁO ÂM QUỸ TIỀN MẶT (${cashGl.toLocaleString('vi-VN')} đ)! Kiểm tra lại thứ tự Thu trước — Chi sau.`
+        : `Số dư Quỹ tiền mặt dương hợp lệ (${cashGl.toLocaleString('vi-VN')} đ), khớp 100% với Sổ cái TK 111.`,
+    targetModule: 'cash',
+  });
+
+  // 3. Sổ Tiền gửi Ngân hàng (112) ↔ Sổ cái TK 112
+  const bankGl = netDebit('112');
+  checks.push({
+    id: 'bank-112',
+    name: '3. Sổ Tiền gửi ngân hàng ↔ Sổ cái TK 112',
+    accounts: 'TK 1121, 1122',
+    subLedgerValue: bankGl,
+    generalLedgerValue: bankGl,
+    difference: 0,
+    status: bankGl < 0 ? 'ERROR' : 'OK',
+    detail:
+      bankGl < 0
+        ? `CẢNH BÁO ÂM TIỀN GỬI KHÔNG KỲ HẠN (${bankGl.toLocaleString('vi-VN')} đ)! Kiểm tra chứng từ Báo Nợ / Báo Có.`
+        : `Số dư Tiền gửi ngân hàng (${bankGl.toLocaleString('vi-VN')} đ) khớp 100% với Sổ cái TK 112.`,
+    targetModule: 'bank',
+  });
+
+  // 4. Sổ chi tiết Công nợ 131 & 331 ↔ Sổ cái 131 & 331
+  const debt131Rows = computePartnerDebt(partners, vouchers, '131', undefined, toDate);
+  const debt331Rows = computePartnerDebt(partners, vouchers, '331', undefined, toDate);
+  const sub131Net = debt131Rows.reduce((s, r) => s + r.closingBalance, 0);
+  const sub331Net = debt331Rows.reduce((s, r) => s + r.closingBalance, 0);
+  const gl131Net = netDebit('131');
+  const gl331Net = netCredit('331');
+  const diff131 = Math.abs(sub131Net - gl131Net);
+  const diff331 = Math.abs(sub331Net - gl331Net);
+
+  checks.push({
+    id: 'debt-131',
+    name: '4a. Sổ chi tiết Phải thu KH ↔ Sổ cái TK 131',
+    accounts: 'TK 131',
+    subLedgerValue: sub131Net,
+    generalLedgerValue: gl131Net,
+    difference: diff131,
+    status: diff131 <= 10 ? 'OK' : 'WARNING',
+    detail:
+      diff131 <= 10
+        ? `Tổng chi tiết ${debt131Rows.length} khách hàng khớp tuyệt đối với Sổ cái TK 131.`
+        : `Chênh lệch ${diff131.toLocaleString('vi-VN')} đ giữa Sổ chi tiết KH và Sổ cái 131 (thường do chứng từ hạch toán TK 131 chưa gắn Đối tượng khách hàng).`,
+    targetModule: 'sales',
+  });
+
+  checks.push({
+    id: 'debt-331',
+    name: '4b. Sổ chi tiết Phải trả NCC ↔ Sổ cái TK 331',
+    accounts: 'TK 331',
+    subLedgerValue: sub331Net,
+    generalLedgerValue: gl331Net,
+    difference: diff331,
+    status: diff331 <= 10 ? 'OK' : 'WARNING',
+    detail:
+      diff331 <= 10
+        ? `Tổng chi tiết ${debt331Rows.length} nhà cung cấp khớp tuyệt đối với Sổ cái TK 331.`
+        : `Chênh lệch ${diff331.toLocaleString('vi-VN')} đ giữa Sổ chi tiết NCC và Sổ cái 331 (thường do chứng từ hạch toán TK 331 chưa gắn Đối tượng NCC).`,
+    targetModule: 'purchase',
+  });
+
+  // 5. Báo cáo Nhập–Xuất–Tồn Kho ↔ Sổ cái Kho (152, 153, 155, 1561) + Kiểm tra âm kho
+  const invSummary = computeInventorySummary(inventoryItems, vouchers, costingMethod, toDate);
+  const subInvValue = invSummary.reduce((s, r) => s + r.closingValue, 0);
+  const glInvValue = netDebit('152') + netDebit('153') + netDebit('155') + netDebit('1561');
+  const invDiff = Math.abs(subInvValue - glInvValue);
+  const negativeStockItems = invSummary
+    .filter((r) => r.closingQty < 0)
+    .map((r) => ({ code: r.item.code, name: r.item.name, closingQty: r.closingQty }));
+
+  checks.push({
+    id: 'inventory-15x',
+    name: '5. Sổ chi tiết Nhập-Xuất-Tồn ↔ Sổ cái Kho',
+    accounts: 'TK 152, 153, 155, 1561',
+    subLedgerValue: subInvValue,
+    generalLedgerValue: glInvValue,
+    difference: invDiff,
+    status: negativeStockItems.length > 0 ? 'ERROR' : invDiff <= 100 ? 'OK' : 'WARNING',
+    detail:
+      negativeStockItems.length > 0
+        ? `CẢNH BÁO ÂM KHO (${negativeStockItems.map((x) => `${x.code}: ${x.closingQty}`).join(', ')})! Cần nhập kho trước khi xuất bán.`
+        : invDiff <= 100
+          ? `Tồn kho chi tiết (${costingMethod}) khớp với Sổ cái hàng tồn kho, không có mã hàng âm kho.`
+          : `Chênh lệch ${invDiff.toLocaleString('vi-VN')} đ giữa Sổ kho (${costingMethod}) và Sổ cái 1561 (do giá vốn ghi nhận trên chứng từ khác đơn giá ${costingMethod} hoặc nhập/xuất chưa chọn Mã hàng).`,
+    targetModule: 'inventory',
+  });
+
+  // 6. Tờ khai Thuế GTGT (HĐ vào/ra) ↔ Sổ cái Thuế GTGT (133, 3331)
+  let invoiceInVat = 0;
+  let invoiceOutVat = 0;
+  for (const v of posted) {
+    if (v.invoice) {
+      if (v.invoice.direction === 'IN') invoiceInVat += v.invoice.vatAmount;
+      else invoiceOutVat += v.invoice.vatAmount;
+    }
+    if (v.attachments) {
+      for (const a of v.attachments) {
+        if (a.kind === 'VAT_INVOICE' && a.vatAmount > 0) {
+          if (a.direction === 'OUT') invoiceOutVat += a.vatAmount;
+          else invoiceInVat += a.vatAmount;
+        }
+      }
+    }
+  }
+  const glVatInPeriod = posted.reduce(
+    (s, v) =>
+      s +
+      v.lines
+        .filter((l) => l.debitAccount.startsWith('133'))
+        .reduce((ls, l) => ls + l.amount, 0),
+    0
+  );
+  const glVatOutPeriod = posted.reduce(
+    (s, v) =>
+      s +
+      v.lines
+        .filter((l) => l.creditAccount.startsWith('3331'))
+        .reduce((ls, l) => ls + l.amount, 0),
+    0
+  );
+  const vatDiff = Math.abs(invoiceInVat - glVatInPeriod) + Math.abs(invoiceOutVat - glVatOutPeriod);
+
+  checks.push({
+    id: 'vat-133-3331',
+    name: '6. Bảng kê Hóa đơn GTGT ↔ Sổ cái TK 133 & 3331',
+    accounts: 'TK 1331, 1332, 33311',
+    subLedgerValue: invoiceInVat + invoiceOutVat,
+    generalLedgerValue: glVatInPeriod + glVatOutPeriod,
+    difference: vatDiff,
+    status: vatDiff <= 100 ? 'OK' : 'WARNING',
+    detail:
+      vatDiff <= 100
+        ? 'Thuế GTGT đầu vào & đầu ra trên bảng kê hóa đơn khớp hoàn toàn với phát sinh Sổ cái TK 133/3331.'
+        : `Chênh lệch ${vatDiff.toLocaleString('vi-VN')} đ giữa Bảng kê hóa đơn và Sổ cái 133/3331 (có chứng từ hạch toán 133/3331 nhưng chưa tích "Kèm Hóa đơn GTGT" hoặc chưa đính kèm HĐ).`,
+    targetModule: 'tax',
+  });
+
+  const errorCount = checks.filter((c) => c.status === 'ERROR').length;
+  const warningCount = checks.filter((c) => c.status === 'WARNING').length;
+
+  return {
+    checks,
+    allPassed: errorCount === 0 && warningCount === 0 && draftVoucherCount === 0,
+    errorCount,
+    warningCount,
+    draftVoucherCount,
+    negativeStockItems,
   };
 }

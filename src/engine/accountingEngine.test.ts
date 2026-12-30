@@ -4,6 +4,7 @@ import {
   calculateVietnamPIT,
   computeBalanceSheetB01,
   computeCashFlowB03,
+  computeCrossReconciliation,
   computeEmployeeAdvances,
   computeGeneralLedger,
   computeIncomeStatementB02,
@@ -307,9 +308,9 @@ describe('Thông tư 99/2025/TT-BTC Accounting Engine', () => {
     expect(() => validateBackupPayload({ company: { id: 'x', name: 'A' }, accounts: [] })).toThrow();
   });
 
-  it('generates unlimited random TT99 accounting tasks across all 26 archetypes with valid accounts and accurate grading', () => {
+  it('generates unlimited random TT99 accounting tasks across all 28 archetypes with valid accounts and accurate grading', () => {
     const accCodes = new Set(accounts.map((a) => a.code));
-    expect(URGENT_ARCHETYPE_KEYS.length).toBeGreaterThanOrEqual(26);
+    expect(URGENT_ARCHETYPE_KEYS.length).toBeGreaterThanOrEqual(28);
 
     // 1. Test every single archetype explicitly with real partners/inventory/banks
     for (let idx = 0; idx < URGENT_ARCHETYPE_KEYS.length; idx++) {
@@ -359,5 +360,50 @@ describe('Thông tư 99/2025/TT-BTC Accounting Engine', () => {
     expect(getWorkDateForSimDay(1)).toBe('2026-02-02');
     expect(getWorkDateForSimDay(5)).toBe('2026-02-06');
     expect(getWorkDateForSimDay(6)).toBe('2026-02-09');
+  });
+
+  it('runs 6-ledger cross-reconciliation accurately and catches negative stock & negative cash', () => {
+    const recon = computeCrossReconciliation(accounts, partners, inventory, vouchers, 'BQGQ');
+    expect(recon.checks.length).toBe(7); // GL, Cash, Bank, AR 131, AP 331, Inventory, VAT
+    expect(recon.errorCount).toBe(0);
+    expect(recon.negativeStockItems.length).toBe(0);
+    expect(recon.checks.find((c) => c.id === 'gl-balance')?.status).toBe('OK');
+    expect(recon.checks.find((c) => c.id === 'cash-111')?.status).toBe('OK');
+    expect(recon.checks.find((c) => c.id === 'bank-112')?.status).toBe('OK');
+
+    // Out-of-order massive stock export should trigger ERROR in inventory cross-reconciliation
+    const badExport: Voucher = {
+      id: 'v-neg-stock',
+      voucherNo: 'XK9999',
+      voucherType: 'INVENTORY_OUT',
+      date: '2026-02-10',
+      postedDate: '2026-02-10',
+      description: 'Xuất vượt tồn kho test',
+      status: 'POSTED',
+      createdAt: '2026-02-10T00:00:00Z',
+      lines: [
+        {
+          id: 'l-neg-1',
+          description: 'Xuất 500 Laptop Dell',
+          debitAccount: '632',
+          creditAccount: '1561',
+          amount: 9_000_000_000,
+          inventoryItemId: 'hh-01',
+          quantity: 500,
+          unitPrice: 18_000_000,
+          inventoryDirection: 'OUT',
+        },
+      ],
+    };
+    const badRecon = computeCrossReconciliation(
+      accounts,
+      partners,
+      inventory,
+      [...vouchers, badExport],
+      'BQGQ'
+    );
+    expect(badRecon.negativeStockItems.length).toBe(1);
+    expect(badRecon.checks.find((c) => c.id === 'inventory-15x')?.status).toBe('ERROR');
+    expect(badRecon.errorCount).toBeGreaterThanOrEqual(1);
   });
 });

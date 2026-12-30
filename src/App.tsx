@@ -10,6 +10,7 @@ import { DashboardModule } from './modules/DashboardModule';
 import { CashBankModule } from './modules/CashBankModule';
 import { TradeModule } from './modules/TradeModule';
 import { InventoryModule } from './modules/InventoryModule';
+import { CostingModule } from './modules/CostingModule';
 import { TaxModule } from './modules/TaxModule';
 import { AssetsModule } from './modules/AssetsModule';
 import { PayrollModule } from './modules/PayrollModule';
@@ -145,6 +146,7 @@ const AppWorkspace: React.FC = () => {
         {activeModule === 'cash' && (
           <CashBankModule
             mode="cash"
+            onNavigate={setActiveModule}
             onCreateVoucher={openCreateVoucher}
             onEditVoucher={openEditVoucher}
           />
@@ -152,6 +154,7 @@ const AppWorkspace: React.FC = () => {
         {activeModule === 'bank' && (
           <CashBankModule
             mode="bank"
+            onNavigate={setActiveModule}
             onCreateVoucher={openCreateVoucher}
             onEditVoucher={openEditVoucher}
           />
@@ -159,6 +162,7 @@ const AppWorkspace: React.FC = () => {
         {activeModule === 'purchase' && (
           <TradeModule
             mode="purchase"
+            onNavigate={setActiveModule}
             onCreateVoucher={openCreateVoucher}
             onEditVoucher={openEditVoucher}
           />
@@ -166,21 +170,43 @@ const AppWorkspace: React.FC = () => {
         {activeModule === 'sales' && (
           <TradeModule
             mode="sales"
+            onNavigate={setActiveModule}
             onCreateVoucher={openCreateVoucher}
             onEditVoucher={openEditVoucher}
           />
         )}
         {activeModule === 'inventory' && (
           <InventoryModule
+            onNavigate={setActiveModule}
             onCreateVoucher={openCreateVoucher}
             onEditVoucher={openEditVoucher}
           />
         )}
-        {activeModule === 'tax' && <TaxModule onEditVoucher={openEditVoucher} />}
-        {activeModule === 'assets' && <AssetsModule />}
-        {activeModule === 'payroll' && <PayrollModule />}
+        {activeModule === 'costing' && (
+          <CostingModule
+            onNavigate={setActiveModule}
+            onCreatePrefilledVoucher={openPrefilledVoucher}
+            onEditVoucher={openEditVoucher}
+          />
+        )}
+        {activeModule === 'tax' && (
+          <TaxModule onNavigate={setActiveModule} onEditVoucher={openEditVoucher} />
+        )}
+        {activeModule === 'assets' && (
+          <AssetsModule
+            onNavigate={setActiveModule}
+            onCreatePrefilledVoucher={openPrefilledVoucher}
+          />
+        )}
+        {activeModule === 'payroll' && (
+          <PayrollModule
+            onNavigate={setActiveModule}
+            onCreateVoucher={openCreateVoucher}
+          />
+        )}
         {activeModule === 'general' && (
           <GeneralModule
+            onNavigate={setActiveModule}
             onCreateVoucher={openCreateVoucher}
             onEditVoucher={openEditVoucher}
             onOpenAdvanceSettlement={(employeeId) =>
