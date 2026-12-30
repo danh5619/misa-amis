@@ -668,7 +668,7 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 font-bold text-amber-900">
                   <BellRing className="h-4 w-4 text-amber-600" />
-                  Ngày {urgentTask.dayNumber} • Bước {urgentTask.stepOrder}/5 ({urgentTask.virtualTime}) •{' '}
+                  Ngày {urgentTask.dayNumber} • Việc #{urgentTask.stepOrder} ({urgentTask.virtualTime}) •{' '}
                   {urgentTask.code} — {urgentTask.sender} ({urgentTask.senderRole}):
                 </div>
                 <button

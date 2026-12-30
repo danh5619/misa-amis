@@ -246,7 +246,7 @@ export const Layout: React.FC<LayoutProps> = ({
                   ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                   : 'border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70'
               }`}
-              title={`Lịch công việc kế toán theo ngày (1 ngày = ${simDayDurationMin} phút) — Bấm để xem thứ tự Bước 1 → Bước 5`}
+              title={`Công việc kế toán phát sinh ngẫu nhiên theo ngày (1 ngày = ${simDayDurationMin} phút) — Bấm để xem & nạp thêm việc`}
             >
               <BellRing
                 className={`h-4 w-4 shrink-0 ${

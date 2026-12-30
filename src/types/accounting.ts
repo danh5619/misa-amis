@@ -18,7 +18,8 @@ export interface CompanyInfo {
   lockedUntil?: string; // YYYY-MM-DD (khóa sổ kỳ kế toán)
   urgentSimEnabled?: boolean; // Bật/tắt đồng hồ giả lập ngày làm việc
   urgentIntervalSec?: number; // Legacy
-  simDay?: number; // Ngày làm việc hiện tại (1..5+)
+  urgentPace?: UrgentPace; // Tần suất phát sinh việc ngẫu nhiên
+  simDay?: number; // Ngày làm việc hiện tại (1, 2, 3... vô hạn)
   simElapsedSec?: number; // Số giây đã trôi qua trong ngày (0..simDayDurationMin*60)
   simDayDurationMin?: number; // Thời lượng 1 ngày làm việc (mặc định 30 phút)
 }
@@ -293,14 +294,17 @@ export type UrgentTaskCategory =
   | 'BAN_HANG'
   | 'NOP_THUE';
 
+export type UrgentPace = 'NHE' | 'THUC_CHIEN' | 'CAO_DIEM';
+
 export interface UrgentTaskDefinition {
   id: string;
   code: string;
-  dayNumber: number; // Ngày làm việc (1..5)
-  stepOrder: number; // Thứ tự công việc trong ngày (1..5)
+  archetype?: string; // Nhóm nghiệp vụ sinh ngẫu nhiên
+  dayNumber: number; // Ngày làm việc (1, 2, 3... vô hạn)
+  stepOrder: number; // Thứ tự công việc phát sinh trong ngày (#1, #2, #3...)
   workDate: string; // Ngày hạch toán giả lập (VD: 2026-02-02)
-  virtualTime: string; // Giờ hành chính giả lập (VD: 08:30, 10:00, 14:30)
-  triggerMinute: number; // Mốc phút trong chu kỳ 30 phút (0, 5, 11, 18, 24)
+  virtualTime: string; // Giờ hành chính lúc việc phát sinh (VD: 09:17)
+  triggerMinute: number; // Phút thực tế trong ngày 30p lúc phát sinh
   sender: string;
   senderRole: string;
   title: string;
@@ -325,6 +329,7 @@ export interface UrgentTaskState {
   score?: number;
   passedCheck?: boolean;
   feedback?: string;
+  task?: UrgentTaskDefinition; // Lưu đầy đủ nội dung nghiệp vụ sinh ngẫu nhiên vào IndexedDB
 }
 
 export interface FullBackupPayload {

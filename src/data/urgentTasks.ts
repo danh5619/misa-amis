@@ -1,640 +1,929 @@
-import type { UrgentTaskCategory, UrgentTaskDefinition } from '../types/accounting';
+import type {
+  BankAccount,
+  InventoryItem,
+  Partner,
+  UrgentPace,
+  UrgentTaskCategory,
+  UrgentTaskDefinition,
+  UrgentTaskPriority,
+} from '../types/accounting';
+import { formatVND, generateId } from '../utils/format';
 
-export const TOTAL_SIM_DAYS = 5;
-
-export const SIM_DAY_META: Record<number, { date: string; title: string; focus: string }> = {
-  1: {
-    date: '2026-02-02',
-    title: 'Ngày 1 (Thứ Hai — 02/02/2026)',
-    focus: 'Rút quỹ tiền mặt, Tạm ứng công tác, Nhập kho + vận chuyển 1562, Bán lẻ & Trả nợ NCC',
+export const URGENT_PACE_CONFIG: Record<
+  UrgentPace,
+  { label: string; desc: string; minSec: number; maxSec: number }
+> = {
+  NHE: {
+    label: 'Vừa phải (90–160s/việc)',
+    desc: '~12–18 việc ngẫu nhiên / ngày 30 phút',
+    minSec: 90,
+    maxSec: 160,
   },
-  2: {
-    date: '2026-02-03',
-    title: 'Ngày 2 (Thứ Ba — 03/02/2026)',
-    focus: 'Thu công nợ KH, Chi phí VP/VPP có HĐ GTGT, Quyết toán tạm ứng CÙNG KỲ & Nộp tiền NH',
+  THUC_CHIEN: {
+    label: 'Thực chiến (45–105s/việc)',
+    desc: '~20–30 việc ngẫu nhiên / ngày 30 phút',
+    minSec: 45,
+    maxSec: 105,
   },
-  3: {
-    date: '2026-02-04',
-    title: 'Ngày 3 (Thứ Tư — 04/02/2026)',
-    focus: 'Tạm ứng CK, Giá vốn dịch vụ 154→632, Xuất kho KM, Quyết toán tạm ứng KHÁC KỲ (B2) & Giao hàng',
-  },
-  4: {
-    date: '2026-02-05',
-    title: 'Ngày 4 (Thứ Năm — 05/02/2026)',
-    focus: 'Ứng trước NCC (331 Nợ), Quảng cáo bán hàng, Thu nợ KH003, Tiếp khách & Chuyển tiền nội bộ',
-  },
-  5: {
-    date: '2026-02-06',
-    title: 'Ngày 5 (Thứ Sáu — 06/02/2026)',
-    focus: 'Nộp thuế GTGT, Chi cổ tức TT99 (332), Trích trước công tác KHÁC KỲ (335), Bán B2B & Chốt sổ',
+  CAO_DIEM: {
+    label: 'Cao điểm cuối tháng (25–60s/việc)',
+    desc: '~35–55 việc ngẫu nhiên / ngày 30 phút',
+    minSec: 25,
+    maxSec: 60,
   },
 };
 
 export const URGENT_CATEGORY_LABELS: Record<UrgentTaskCategory, { label: string; color: string }> = {
   TAM_UNG: { label: 'Tạm ứng', color: 'bg-amber-100 text-amber-800' },
   RUT_TIEN: { label: 'Rút tiền NH', color: 'bg-emerald-100 text-emerald-800' },
-  NOP_TIEN: { label: 'Nộp tiền vào NH', color: 'bg-teal-100 text-teal-800' },
-  CHI_NCC: { label: 'Chi trả NCC', color: 'bg-orange-100 text-orange-800' },
+  NOP_TIEN: { label: 'Nộp tiền NH / Nội bộ', color: 'bg-teal-100 text-teal-800' },
+  CHI_NCC: { label: 'Chi trả / Mua hàng NCC', color: 'bg-orange-100 text-orange-800' },
   THU_KH: { label: 'Thu tiền KH', color: 'bg-blue-100 text-blue-800' },
   CHI_PHI: { label: 'Chi phí TM-DV', color: 'bg-rose-100 text-rose-800' },
   QUYET_TOAN: { label: 'Quyết toán TU', color: 'bg-purple-100 text-purple-800' },
-  BAN_HANG: { label: 'Xuất bán / DV', color: 'bg-indigo-100 text-indigo-800' },
-  NOP_THUE: { label: 'Thuế / Cổ tức', color: 'bg-yellow-100 text-yellow-800' },
+  BAN_HANG: { label: 'Bán hàng / Kho / DV', color: 'bg-indigo-100 text-indigo-800' },
+  NOP_THUE: { label: 'Thuế / BHXH / Cổ tức', color: 'bg-yellow-100 text-yellow-800' },
 };
 
 /**
- * 25 công việc phát sinh theo đúng thứ tự mỗi ngày làm việc (5 ngày × 5 bước/ngày).
- * Mỗi ngày giả lập dài 30 phút thực tế (tương ứng 08:00 – 17:30 giờ hành chính):
- * - Bước 1: phút 0  (08:15)
- * - Bước 2: phút 5  (09:45)
- * - Bước 3: phút 11 (11:15)
- * - Bước 4: phút 18 (14:15)
- * - Bước 5: phút 24 (16:15)
+ * Tính ngày làm việc giả lập cho Ngày thứ N (bắt đầu từ Thứ Hai 02/02/2026, tự bỏ qua Thứ 7 & Chủ Nhật).
  */
-export const URGENT_TASKS: UrgentTaskDefinition[] = [
-  // ==================== NGÀY 1 (02/02/2026) ====================
-  {
-    id: 'd1-s1',
-    code: 'N1-B1',
-    dayNumber: 1,
-    stepOrder: 1,
-    workDate: '2026-02-02',
-    virtualTime: '08:15',
-    triggerMinute: 0,
-    sender: 'Nguyễn Ngọc Linh',
-    senderRole: 'Thủ quỹ / Kế toán viên',
-    title: 'Rút tiền gửi Vietcombank về nhập quỹ tiền mặt đầu ngày',
-    message:
-      'Đầu tuần quỹ tiền mặt cần chuẩn bị sẵn để chi tạm ứng và mua sắm hành chính. Em lập Phiếu thu rút 80.000.000 đ từ tài khoản không kỳ hạn Vietcombank về nhập quỹ tiền mặt ngay nhé!',
-    priority: 'KHAN_CAP',
-    category: 'RUT_TIEN',
-    suggestedVoucherType: 'CASH_RECEIPT',
-    amount: 80_000_000,
-    hint: 'Lập Phiếu thu (PT): Nợ TK 1111 (Tiền mặt) / Có TK 1121 (Tiền gửi không kỳ hạn) — 80.000.000 đ.',
-    expectedEntries: [
-      { debitAccount: '1111', creditAccount: '1121', amount: 80_000_000, note: 'Rút TGNH về nhập quỹ' },
-    ],
-  },
-  {
-    id: 'd1-s2',
-    code: 'N1-B2',
-    dayNumber: 1,
-    stepOrder: 2,
-    workDate: '2026-02-02',
-    virtualTime: '09:45',
-    triggerMinute: 5,
-    sender: 'Nguyễn Minh Tuấn',
-    senderRole: 'Giám đốc',
-    title: 'Chi gấp tạm ứng tiền mặt cho NV Phạm Quốc Bảo đi công tác TP.HCM',
-    message:
-      'Sếp vừa ký duyệt giấy đề nghị tạm ứng (DNTU-0202) cho anh Phạm Quốc Bảo (NV003) trưa nay bay TP.HCM gặp khách Hoàng Gia. Em chi gấp 15.000.000 đ tiền mặt tạm ứng cho anh Bảo nhé!',
-    priority: 'KHAN_CAP',
-    category: 'TAM_UNG',
-    suggestedVoucherType: 'CASH_PAYMENT',
-    partnerId: 'nv-03',
-    amount: 15_000_000,
-    hint: 'Lập Phiếu chi (PC): Nợ TK 141 (Tạm ứng) / Có TK 1111 (Tiền mặt) — 15.000.000 đ, chọn NV003 Phạm Quốc Bảo.',
-    expectedEntries: [
-      { debitAccount: '141', creditAccount: '1111', amount: 15_000_000, note: 'Chi tạm ứng tiền mặt' },
-    ],
-  },
-  {
-    id: 'd1-s3',
-    code: 'N1-B3',
-    dayNumber: 1,
-    stepOrder: 3,
-    workDate: '2026-02-02',
-    virtualTime: '11:15',
-    triggerMinute: 11,
-    sender: 'Đỗ Văn Hùng',
-    senderRole: 'Thủ kho (Hành chính - Kho vận)',
-    title: 'Nhập kho 10 Màn hình LG (NCC Digiworld) + Cước vận chuyển thu mua 1562',
-    message:
-      'Kho vừa nhận 10 Màn hình LG từ Digiworld (NCC002) giá chưa thuế 65.000.000 đ, VAT 10% (6.500.000 đ), chưa trả tiền (HĐ 00009110). Kèm hóa đơn cước vận chuyển thu mua GHN 1.500.000 đ + VAT 8% (120.000 đ) đã chuyển khoản ngay. Hạch toán nhập kho kèm 2 hóa đơn nhé!',
-    priority: 'GAP',
-    category: 'CHI_PHI',
-    suggestedVoucherType: 'PURCHASE',
-    partnerId: 'ncc-02',
-    amount: 73_120_000,
-    hint: '4 dòng: (1) Nợ 1561 / Có 331: 65.000.000; (2) Nợ 1331 / Có 331: 6.500.000; (3) Nợ 1562 / Có 1121: 1.500.000; (4) Nợ 1331 / Có 1121: 120.000.',
-    expectedEntries: [
-      { debitAccount: '1561', creditAccount: '331', amount: 65_000_000, note: 'Nhập kho 10 Màn hình LG' },
-      { debitAccount: '1331', creditAccount: '331', amount: 6_500_000, note: 'VAT 10% hàng nhập kho' },
-      { debitAccount: '1562', creditAccount: '1121', amount: 1_500_000, note: 'Chi phí vận chuyển thu mua' },
-      { debitAccount: '1331', creditAccount: '1121', amount: 120_000, note: 'VAT 8% cước vận chuyển' },
-    ],
-  },
-  {
-    id: 'd1-s4',
-    code: 'N1-B4',
-    dayNumber: 1,
-    stepOrder: 4,
-    workDate: '2026-02-02',
-    virtualTime: '14:15',
-    triggerMinute: 18,
-    sender: 'Lê Thị Mai Anh',
-    senderRole: 'Phòng Kinh doanh',
-    title: 'Bán lẻ thu tiền mặt 2 Máy in Canon (VAT 10% + Xuất kho giá vốn)',
-    message:
-      'Khách lẻ (KH007) mua trực tiếp 2 Máy in Laser Canon giá bán chưa thuế 9.000.000 đ, VAT 10% (900.000 đ), trả tiền mặt 9.900.000 đ ngay. Giá vốn xuất kho 6.400.000 đ. Lập chứng từ bán hàng và xuất hóa đơn ngay!',
-    priority: 'GAP',
-    category: 'BAN_HANG',
-    suggestedVoucherType: 'SALE',
-    partnerId: 'kh-07',
-    amount: 9_900_000,
-    hint: '3 dòng: (1) Nợ 1111 / Có 5111: 9.000.000; (2) Nợ 1111 / Có 33311: 900.000; (3) Nợ 632 / Có 1561: 6.400.000.',
-    expectedEntries: [
-      { debitAccount: '1111', creditAccount: '5111', amount: 9_000_000, note: 'Doanh thu bán 2 máy in' },
-      { debitAccount: '1111', creditAccount: '33311', amount: 900_000, note: 'VAT đầu ra 10%' },
-      { debitAccount: '632', creditAccount: '1561', amount: 6_400_000, note: 'Giá vốn xuất kho 2 máy in' },
-    ],
-  },
-  {
-    id: 'd1-s5',
-    code: 'N1-B5',
-    dayNumber: 1,
-    stepOrder: 5,
-    workDate: '2026-02-02',
-    virtualTime: '16:15',
-    triggerMinute: 24,
-    sender: 'Phòng Kế toán NCC FPT Synnex',
-    senderRole: 'Nhà cung cấp (NCC001)',
-    title: 'Chuyển khoản trả nợ đến hạn NCC FPT Synnex trước giờ chốt ngân hàng',
-    message:
-      'Bên FPT Synnex (NCC001) nhắc thanh toán công nợ đến hạn 150.000.000 đ trước 16h30 để kịp giữ hạn mức tín dụng. Kế toán lập Báo Nợ chuyển khoản Vietcombank trả NCC001 ngay!',
-    priority: 'KHAN_CAP',
-    category: 'CHI_NCC',
-    suggestedVoucherType: 'BANK_PAYMENT',
-    partnerId: 'ncc-01',
-    amount: 150_000_000,
-    hint: 'Lập Báo Nợ (BN): Nợ TK 331 / Có TK 1121 — 150.000.000 đ, chọn đối tượng NCC001 FPT Synnex.',
-    expectedEntries: [
-      { debitAccount: '331', creditAccount: '1121', amount: 150_000_000, note: 'Trả nợ NCC FPT Synnex' },
-    ],
-  },
+export function getWorkDateForSimDay(dayNumber: number): string {
+  const safeDay = Math.max(1, Math.floor(dayNumber));
+  const d = new Date(Date.UTC(2026, 1, 2)); // 2026-02-02 (Monday)
+  let added = 1;
+  while (added < safeDay) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const dow = d.getUTCDay();
+    if (dow !== 0 && dow !== 6) {
+      added += 1;
+    }
+  }
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
 
-  // ==================== NGÀY 2 (03/02/2026) ====================
-  {
-    id: 'd2-s1',
-    code: 'N2-B1',
-    dayNumber: 2,
-    stepOrder: 1,
-    workDate: '2026-02-03',
-    virtualTime: '08:15',
-    triggerMinute: 0,
-    sender: 'Lê Thị Mai Anh',
-    senderRole: 'Phòng Kinh doanh',
-    title: 'Hạch toán Báo Có — KH Sao Việt thanh toán công nợ',
-    message:
-      'Sáng nay Công ty CP Giải pháp Số Sao Việt (KH001) vừa chuyển khoản 120.000.000 đ vào Vietcombank thanh toán công nợ hóa đơn tháng trước. Chị hạch toán Báo Có ngay nhé!',
-    priority: 'GAP',
-    category: 'THU_KH',
-    suggestedVoucherType: 'BANK_RECEIPT',
-    partnerId: 'kh-01',
-    amount: 120_000_000,
-    hint: 'Lập Báo Có (BC): Nợ TK 1121 / Có TK 131 — 120.000.000 đ, chọn KH001 Sao Việt.',
-    expectedEntries: [
-      { debitAccount: '1121', creditAccount: '131', amount: 120_000_000, note: 'Thu công nợ KH Sao Việt' },
-    ],
-  },
-  {
-    id: 'd2-s2',
-    code: 'N2-B2',
-    dayNumber: 2,
-    stepOrder: 2,
-    workDate: '2026-02-03',
-    virtualTime: '09:45',
-    triggerMinute: 5,
-    sender: 'Ban Quản lý Cầu Giấy Center',
-    senderRole: 'Nhà cung cấp (NCC004)',
-    title: 'Thanh toán chuyển khoản tiền thuê văn phòng tháng 02 (HĐ GTGT 8%)',
-    message:
-      'Đến hạn thanh toán tiền thuê văn phòng tháng 02 cho Cầu Giấy Center (NCC004) theo HĐ GTGT số 00003899: tiền thuê 25.000.000 đ, thuế GTGT 8% (2.000.000 đ). Lập Báo Nợ kèm hóa đơn ngay!',
-    priority: 'KHAN_CAP',
-    category: 'CHI_PHI',
-    suggestedVoucherType: 'BANK_PAYMENT',
-    partnerId: 'ncc-04',
-    amount: 27_000_000,
-    hint: 'Lập Báo Nợ (BN) 2 dòng: (1) Nợ 6427 / Có 1121: 25.000.000; (2) Nợ 1331 / Có 1121: 2.000.000. Đính kèm HĐ 00003899.',
-    expectedEntries: [
-      { debitAccount: '6427', creditAccount: '1121', amount: 25_000_000, note: 'Chi phí thuê văn phòng T02' },
-      { debitAccount: '1331', creditAccount: '1121', amount: 2_000_000, note: 'Thuế GTGT 8%' },
-    ],
-  },
-  {
-    id: 'd2-s3',
-    code: 'N2-B3',
-    dayNumber: 2,
-    stepOrder: 3,
-    workDate: '2026-02-03',
-    virtualTime: '11:15',
-    triggerMinute: 11,
-    sender: 'Đỗ Văn Hùng',
-    senderRole: 'Hành chính - Kho vận',
-    title: 'Chi tiền mặt mua Văn phòng phẩm Hồng Hà (HĐ GTGT 8%)',
-    message:
-      'Shipper VPP Hồng Hà (NCC008) vừa giao giấy in + mực in kèm HĐ GTGT 00004512: tiền hàng 5.000.000 đ, VAT 8% (400.000 đ). Nhờ kế toán lập Phiếu chi tiền mặt 5.400.000 đ thanh toán ngay!',
-    priority: 'GAP',
-    category: 'CHI_PHI',
-    suggestedVoucherType: 'CASH_PAYMENT',
-    partnerId: 'ncc-08',
-    amount: 5_400_000,
-    hint: 'Lập Phiếu chi (PC): (1) Nợ 6423 / Có 1111: 5.000.000; (2) Nợ 1331 / Có 1111: 400.000.',
-    expectedEntries: [
-      { debitAccount: '6423', creditAccount: '1111', amount: 5_000_000, note: 'Chi phí VPP quản lý' },
-      { debitAccount: '1331', creditAccount: '1111', amount: 400_000, note: 'Thuế GTGT đầu vào 8%' },
-    ],
-  },
-  {
-    id: 'd2-s4',
-    code: 'N2-B4',
-    dayNumber: 2,
-    stepOrder: 4,
-    workDate: '2026-02-03',
-    virtualTime: '14:15',
-    triggerMinute: 18,
-    sender: 'Phạm Quốc Bảo',
-    senderRole: 'Trưởng nhóm Kinh doanh (NV003)',
-    title: 'Quyết toán tạm ứng CÙNG KỲ (có HĐ vé MB, KS & Bill taxi) + Hoàn ứng',
-    message:
-      'Anh vừa từ TP.HCM về, nộp đủ bộ chứng từ cho khoản tạm ứng 15.000.000 đ gồm: HĐ GTGT vé máy bay & KS 10.000.000 đ (VAT 8% = 800.000 đ) + Bill taxi hợp lệ 1.200.000 đ, còn thừa 3.000.000 đ anh hoàn lại tiền mặt luôn. Em mở Quyết toán tạm ứng (QTTU) ghi sổ giúp anh nhé!',
-    priority: 'KHAN_CAP',
-    category: 'QUYET_TOAN',
-    suggestedVoucherType: 'ADVANCE_SETTLEMENT',
-    partnerId: 'nv-03',
-    amount: 15_000_000,
-    hint: 'Chọn chế độ "Hạch toán CÙNG KỲ", nhập đủ Số HĐ GTGT (10tr + 8% VAT) và Bill taxi (1,2tr), tích "Ghi sổ hoàn ứng ngay (TK 1111)" rồi bấm Cất & Ghi sổ!',
-    expectedEntries: [],
-    requiresAdvanceSettlementModal: true,
-  },
-  {
-    id: 'd2-s5',
-    code: 'N2-B5',
-    dayNumber: 2,
-    stepOrder: 5,
-    workDate: '2026-02-03',
-    virtualTime: '16:15',
-    triggerMinute: 24,
-    sender: 'Trần Thu Hà',
-    senderRole: 'Kế toán trưởng',
-    title: 'Nộp bớt tiền mặt tồn quỹ cuối ngày vào Techcombank',
-    message:
-      'Quỹ tiền mặt cuối ngày vượt định mức an toàn. Em nộp 100.000.000 đ tiền mặt vào tài khoản Techcombank và lập phiếu hạch toán ngay cuối ngày nhé.',
-    priority: 'BINH_THUONG',
-    category: 'NOP_TIEN',
-    suggestedVoucherType: 'CASH_PAYMENT',
-    amount: 100_000_000,
-    hint: 'Nộp tiền mặt vào NH: Nợ TK 1121 / Có TK 1111 — 100.000.000 đ.',
-    expectedEntries: [
-      { debitAccount: '1121', creditAccount: '1111', amount: 100_000_000, note: 'Nộp tiền mặt vào Techcombank' },
-    ],
-  },
+const WEEKDAY_VN = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
 
-  // ==================== NGÀY 3 (04/02/2026) ====================
-  {
-    id: 'd3-s1',
-    code: 'N3-B1',
-    dayNumber: 3,
-    stepOrder: 1,
-    workDate: '2026-02-04',
-    virtualTime: '08:15',
-    triggerMinute: 0,
-    sender: 'Vũ Thanh Tùng',
-    senderRole: 'Kỹ sư Triển khai IT (NV006)',
-    title: 'Tạm ứng chuyển khoản đi triển khai dự án Hải Phòng',
-    message:
-      'Sáng nay em xuất phát đi Hải Phòng triển khai mạng cho KH Logistics Biển Đông. Nhờ kế toán chuyển khoản gấp 10.000.000 đ tạm ứng công tác phí cho em (NV006) ạ!',
-    priority: 'KHAN_CAP',
-    category: 'TAM_UNG',
-    suggestedVoucherType: 'BANK_PAYMENT',
-    partnerId: 'nv-06',
-    amount: 10_000_000,
-    hint: 'Lập Báo Nợ (BN): Nợ TK 141 / Có TK 1121 — 10.000.000 đ, chọn NV006 Vũ Thanh Tùng.',
-    expectedEntries: [
-      { debitAccount: '141', creditAccount: '1121', amount: 10_000_000, note: 'Chuyển khoản tạm ứng NV006' },
-    ],
-  },
-  {
-    id: 'd3-s2',
-    code: 'N3-B2',
-    dayNumber: 3,
-    stepOrder: 2,
-    workDate: '2026-02-04',
-    virtualTime: '09:45',
-    triggerMinute: 5,
-    sender: 'Trần Thu Hà',
-    senderRole: 'Kế toán trưởng',
-    title: 'Tập hợp chi phí dịch vụ IT (TK 154) & Kết chuyển giá vốn dịch vụ (632)',
-    message:
-      'Hợp đồng triển khai IT đã nghiệm thu xong: chi chuyển khoản thuê chuyên gia ngoài 18.000.000 đ (không thuế). Em lập chứng từ nghiệp vụ khác tập hợp vào TK 154 rồi kết chuyển luôn sang Giá vốn 632 để triệt tiêu TK 154 về 0 nhé!',
-    priority: 'GAP',
-    category: 'BAN_HANG',
-    suggestedVoucherType: 'GENERAL',
-    amount: 18_000_000,
-    hint: '2 dòng trong 1 chứng từ NVK: (1) Nợ 154 / Có 1121: 18.000.000; (2) Nợ 632 / Có 154: 18.000.000 -> TK 154 triệt tiêu về 0!',
-    expectedEntries: [
-      { debitAccount: '154', creditAccount: '1121', amount: 18_000_000, note: 'Tập hợp chi phí dịch vụ IT' },
-      { debitAccount: '632', creditAccount: '154', amount: 18_000_000, note: 'Kết chuyển giá vốn dịch vụ' },
-    ],
-  },
-  {
-    id: 'd3-s3',
-    code: 'N3-B3',
-    dayNumber: 3,
-    stepOrder: 3,
-    workDate: '2026-02-04',
-    virtualTime: '11:15',
-    triggerMinute: 11,
-    sender: 'Đỗ Văn Hùng',
-    senderRole: 'Thủ kho (Hành chính - Kho vận)',
-    title: 'Xuất kho 5 Bộ Logitech khuyến mại bán hàng không thu tiền',
-    message:
-      'Phòng Kinh doanh đề nghị xuất kho 5 bộ phím chuột Logitech MK295 (giá vốn 650.000 đ/bộ = 3.250.000 đ) tặng kèm khách hàng theo chương trình khuyến mại. Lập Phiếu xuất kho (XK) hạch toán chi phí bán hàng nhé!',
-    priority: 'BINH_THUONG',
-    category: 'CHI_PHI',
-    suggestedVoucherType: 'INVENTORY_OUT',
-    amount: 3_250_000,
-    hint: 'Lập Phiếu xuất kho (XK): Nợ TK 6418 / Có TK 1561 — 3.250.000 đ.',
-    expectedEntries: [
-      { debitAccount: '6418', creditAccount: '1561', amount: 3_250_000, note: 'Xuất kho hàng khuyến mại' },
-    ],
-  },
-  {
-    id: 'd3-s4',
-    code: 'N3-B4',
-    dayNumber: 3,
-    stepOrder: 4,
-    workDate: '2026-02-04',
-    virtualTime: '14:15',
-    triggerMinute: 18,
-    sender: 'Vũ Thanh Tùng',
-    senderRole: 'Kỹ sư Triển khai IT (NV006)',
-    title: 'Quyết toán tạm ứng KHÁC KỲ (Bước 2: Hóa đơn GTGT kỳ trước đã về)',
-    message:
-      'Hóa đơn GTGT công tác Đà Nẵng cuối tháng 01 (kỳ trước đã trích trước 8.500.000 đ trên TK 335) nay đã xuất về giá chưa thuế 9.000.000 đ + VAT 8% (720.000 đ). Em mở Quyết toán tạm ứng chọn KHÁC KỲ — Bước 2, nhập HĐ GTGT & ghi sổ hoàn ứng để triệt tiêu cả TK 335 và TK 141 nhé!',
-    priority: 'KHAN_CAP',
-    category: 'QUYET_TOAN',
-    suggestedVoucherType: 'ADVANCE_SETTLEMENT',
-    partnerId: 'nv-06',
-    amount: 9_720_000,
-    hint: 'Mở Quyết toán tạm ứng -> chọn "KHÁC KỲ — Bước 2", kiểm tra số trích trước 335 = 8.500.000, nhập HĐ GTGT 9.000.000 (VAT 8%) và ghi sổ hoàn ứng!',
-    expectedEntries: [],
-    requiresAdvanceSettlementModal: true,
-  },
-  {
-    id: 'd3-s5',
-    code: 'N3-B5',
-    dayNumber: 3,
-    stepOrder: 5,
-    workDate: '2026-02-04',
-    virtualTime: '16:15',
-    triggerMinute: 24,
-    sender: 'Phạm Quốc Bảo',
-    senderRole: 'Trưởng nhóm Kinh doanh',
-    title: 'Chi tiền mặt thanh toán cước giao hàng bán GHN Express (VAT 8%)',
-    message:
-      'GHN Express (NCC007) vừa gửi hóa đơn GTGT 00125678 cước giao hàng cho khách mua thiết bị: chưa thuế 2.000.000 đ, VAT 8% (160.000 đ). Nhờ kế toán chi tiền mặt thanh toán ngay!',
-    priority: 'BINH_THUONG',
-    category: 'CHI_PHI',
-    suggestedVoucherType: 'CASH_PAYMENT',
-    partnerId: 'ncc-07',
-    amount: 2_160_000,
-    hint: 'Chi phí vận chuyển hàng BÁN: (1) Nợ 6417 / Có 1111: 2.000.000; (2) Nợ 1331 / Có 1111: 160.000.',
-    expectedEntries: [
-      { debitAccount: '6417', creditAccount: '1111', amount: 2_000_000, note: 'Cước giao hàng bán' },
-      { debitAccount: '1331', creditAccount: '1111', amount: 160_000, note: 'VAT 8%' },
-    ],
-  },
+export function getSimDayTitle(dayNumber: number): string {
+  const iso = getWorkDateForSimDay(dayNumber);
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const wd = WEEKDAY_VN[dt.getUTCDay()] ?? '';
+  return `Ngày ${dayNumber} (${wd} — ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y})`;
+}
 
-  // ==================== NGÀY 4 (05/02/2026) ====================
-  {
-    id: 'd4-s1',
-    code: 'N4-B1',
-    dayNumber: 4,
-    stepOrder: 1,
-    workDate: '2026-02-05',
-    virtualTime: '08:15',
-    triggerMinute: 0,
-    sender: 'Phòng Kinh doanh',
-    senderRole: 'Bộ phận Mua hàng',
-    title: 'Chuyển khoản đặt cọc / ứng trước tiền hàng cho NCC Digiworld',
-    message:
-      'Để chốt giá lô thiết bị mới, NCC Digiworld (NCC002) yêu cầu chuyển khoản ứng trước 40.000.000 đ ngay sáng nay. Lập Báo Nợ chuyển khoản cho NCC002 nhé!',
-    priority: 'GAP',
-    category: 'CHI_NCC',
-    suggestedVoucherType: 'BANK_PAYMENT',
-    partnerId: 'ncc-02',
-    amount: 40_000_000,
-    hint: 'Ứng trước / thanh toán NCC: Nợ TK 331 / Có TK 1121 — 40.000.000 đ (chọn NCC002).',
-    expectedEntries: [
-      { debitAccount: '331', creditAccount: '1121', amount: 40_000_000, note: 'Ứng trước NCC Digiworld' },
-    ],
-  },
-  {
-    id: 'd4-s2',
-    code: 'N4-B2',
-    dayNumber: 4,
-    stepOrder: 2,
-    workDate: '2026-02-05',
-    virtualTime: '09:45',
-    triggerMinute: 5,
-    sender: 'Phạm Quốc Bảo',
-    senderRole: 'Trưởng nhóm Kinh doanh',
-    title: 'Chuyển khoản chi phí quảng cáo bán hàng NovaAds (HĐ GTGT 8%)',
-    message:
-      'Bên NovaAds (NCC008) vừa xuất hóa đơn GTGT chạy chiến dịch quảng cáo tháng 02: chưa thuế 12.000.000 đ, thuế GTGT 8% (960.000 đ). Nhờ kế toán chuyển khoản thanh toán sớm để không bị dừng quảng cáo!',
-    priority: 'GAP',
-    category: 'CHI_PHI',
-    suggestedVoucherType: 'BANK_PAYMENT',
-    partnerId: 'ncc-08',
-    amount: 12_960_000,
-    hint: 'Chi phí quảng cáo bán hàng: (1) Nợ 6417 / Có 1121: 12.000.000; (2) Nợ 1331 / Có 1121: 960.000.',
-    expectedEntries: [
-      { debitAccount: '6417', creditAccount: '1121', amount: 12_000_000, note: 'Chi phí quảng cáo bán hàng' },
-      { debitAccount: '1331', creditAccount: '1121', amount: 960_000, note: 'VAT 8%' },
-    ],
-  },
-  {
-    id: 'd4-s3',
-    code: 'N4-B3',
-    dayNumber: 4,
-    stepOrder: 3,
-    workDate: '2026-02-05',
-    virtualTime: '11:15',
-    triggerMinute: 11,
-    sender: 'Trường ĐH Phương Đông',
-    senderRole: 'Khách hàng (KH003)',
-    title: 'Thu chuyển khoản công nợ từ Trường ĐH Phương Đông (KH003)',
-    message:
-      'Techcombank vừa báo có 100.000.000 đ từ Trường Đại học Công nghệ Phương Đông (KH003) thanh toán hóa đơn máy in & dịch vụ IT. Hạch toán Báo Có ngay nhé!',
-    priority: 'BINH_THUONG',
-    category: 'THU_KH',
-    suggestedVoucherType: 'BANK_RECEIPT',
-    partnerId: 'kh-03',
-    amount: 100_000_000,
-    hint: 'Báo Có (BC): Nợ TK 1121 / Có TK 131 — 100.000.000 đ, chọn KH003.',
-    expectedEntries: [
-      { debitAccount: '1121', creditAccount: '131', amount: 100_000_000, note: 'Thu nợ KH003' },
-    ],
-  },
-  {
-    id: 'd4-s4',
-    code: 'N4-B4',
-    dayNumber: 4,
-    stepOrder: 4,
-    workDate: '2026-02-05',
-    virtualTime: '14:15',
-    triggerMinute: 18,
-    sender: 'Lê Thị Mai Anh',
-    senderRole: 'Phòng Kinh doanh',
-    title: 'Chi tiền mặt tiếp khách ký hợp đồng Bệnh viện An Khang (HĐ GTGT 8%)',
-    message:
-      'Em vừa tiếp đối tác Bệnh viện An Khang ký hợp đồng bảo trì IT, có hóa đơn GTGT nhà hàng số 00077812: tiền hàng 3.500.000 đ, VAT 8% (280.000 đ). Nhờ kế toán lập Phiếu chi tiền mặt thanh toán nhé!',
-    priority: 'BINH_THUONG',
-    category: 'CHI_PHI',
-    suggestedVoucherType: 'CASH_PAYMENT',
-    amount: 3_780_000,
-    hint: 'Chi phí tiếp khách bán hàng: (1) Nợ 6418 / Có 1111: 3.500.000; (2) Nợ 1331 / Có 1111: 280.000.',
-    expectedEntries: [
-      { debitAccount: '6418', creditAccount: '1111', amount: 3_500_000, note: 'Chi phí tiếp khách bán hàng' },
-      { debitAccount: '1331', creditAccount: '1111', amount: 280_000, note: 'VAT 8%' },
-    ],
-  },
-  {
-    id: 'd4-s5',
-    code: 'N4-B5',
-    dayNumber: 4,
-    stepOrder: 5,
-    workDate: '2026-02-05',
-    virtualTime: '16:15',
-    triggerMinute: 24,
-    sender: 'Trần Thu Hà',
-    senderRole: 'Kế toán trưởng',
-    title: 'Điều chuyển tiền nội bộ từ Vietcombank sang Techcombank (triệt tiêu TK 1121)',
-    message:
-      'Chuyển nội bộ 60.000.000 đ từ Vietcombank sang Techcombank để cân đối hạn mức thanh toán lương. Hạch toán Nợ 1121 / Có 1121 để kiểm chứng triệt tiêu số dư ròng = 0!',
-    priority: 'BINH_THUONG',
-    category: 'NOP_TIEN',
-    suggestedVoucherType: 'BANK_PAYMENT',
-    amount: 60_000_000,
-    hint: 'Chuyển tiền nội bộ cùng TK tiền gửi không kỳ hạn: Nợ TK 1121 / Có TK 1121 — 60.000.000 đ (tác động ròng = 0).',
-    expectedEntries: [
-      { debitAccount: '1121', creditAccount: '1121', amount: 60_000_000, note: 'Chuyển tiền nội bộ VCB sang TCB' },
-    ],
-  },
+export function getRandomNextDelaySec(pace: UrgentPace): number {
+  const cfg = URGENT_PACE_CONFIG[pace] ?? URGENT_PACE_CONFIG.THUC_CHIEN;
+  return Math.floor(cfg.minSec + Math.random() * (cfg.maxSec - cfg.minSec + 1));
+}
 
-  // ==================== NGÀY 5 (06/02/2026) ====================
-  {
-    id: 'd5-s1',
-    code: 'N5-B1',
-    dayNumber: 5,
-    stepOrder: 1,
-    workDate: '2026-02-06',
-    virtualTime: '08:15',
-    triggerMinute: 0,
-    sender: 'Trần Thu Hà',
-    senderRole: 'Kế toán trưởng',
-    title: 'Nộp gấp thuế GTGT vào Ngân sách Nhà nước',
-    message:
-      'Hôm nay đến hạn nộp thuế GTGT. Em lập Báo Nợ chuyển khoản Vietcombank nộp 20.000.000 đ thuế GTGT vào kho bạc Nhà nước ngay đầu giờ sáng nhé!',
-    priority: 'KHAN_CAP',
-    category: 'NOP_THUE',
-    suggestedVoucherType: 'BANK_PAYMENT',
-    amount: 20_000_000,
-    hint: 'Nộp thuế GTGT: Nợ TK 33311 / Có TK 1121 — 20.000.000 đ.',
-    expectedEntries: [
-      { debitAccount: '33311', creditAccount: '1121', amount: 20_000_000, note: 'Nộp thuế GTGT vào NSNN' },
-    ],
-  },
-  {
-    id: 'd5-s2',
-    code: 'N5-B2',
-    dayNumber: 5,
-    stepOrder: 2,
-    workDate: '2026-02-06',
-    virtualTime: '09:45',
-    triggerMinute: 5,
-    sender: 'Nguyễn Minh Tuấn',
-    senderRole: 'Giám đốc (HĐTV)',
-    title: '[TT99] Chuyển khoản chi trả cổ tức / lợi nhuận phải trả (TK 332)',
-    message:
-      'HĐTV duyệt chi đợt 1 khoản lợi nhuận phải trả (đang theo dõi trên TK 332 theo TT99) số tiền 50.000.000 đ qua ngân hàng. Kế toán làm UNC ngay nhé!',
-    priority: 'GAP',
-    category: 'NOP_THUE',
-    suggestedVoucherType: 'BANK_PAYMENT',
-    amount: 50_000_000,
-    hint: 'Chi trả lợi nhuận phải trả theo TT99: Nợ TK 332 / Có TK 1121 — 50.000.000 đ.',
-    expectedEntries: [
-      { debitAccount: '332', creditAccount: '1121', amount: 50_000_000, note: 'Chi trả lợi nhuận TK 332' },
-    ],
-  },
-  {
-    id: 'd5-s3',
-    code: 'N5-B3',
-    dayNumber: 5,
-    stepOrder: 3,
-    workDate: '2026-02-06',
-    virtualTime: '11:15',
-    triggerMinute: 11,
-    sender: 'Vũ Thanh Tùng',
-    senderRole: 'Kỹ sư Triển khai IT (NV006)',
-    title: 'Chi phí công tác KHÁC KỲ (Bước 1): Trích trước 6.000.000 đ theo Bill tạm tính',
-    message:
-      'Chuyến công tác Hải Phòng có bill khách sạn & đi lại tạm tính 6.000.000 đ nhưng bên khách sạn hẹn đầu kỳ sau mới xuất hóa đơn GTGT. Em mở Quyết toán tạm ứng chọn KHÁC KỲ — Bước 1 để trích trước vào TK 335 đúng kỳ này nhé!',
-    priority: 'GAP',
-    category: 'QUYET_TOAN',
-    suggestedVoucherType: 'ADVANCE_SETTLEMENT',
-    partnerId: 'nv-06',
-    amount: 6_000_000,
-    hint: 'Mở Quyết toán tạm ứng -> chọn "KHÁC KỲ — Bước 1 (Trích trước cuối kỳ N)" -> nhập Bill tạm tính 6.000.000 đ -> Nợ 6417 / Có 335.',
-    expectedEntries: [],
-    requiresAdvanceSettlementModal: true,
-  },
-  {
-    id: 'd5-s4',
-    code: 'N5-B4',
-    dayNumber: 5,
-    stepOrder: 4,
-    workDate: '2026-02-06',
-    virtualTime: '14:15',
-    triggerMinute: 18,
-    sender: 'Phòng Kinh doanh',
-    senderRole: 'Đơn hàng B2B (KH005)',
-    title: 'Xuất bán 5 Laptop Dell cho Bệnh viện An Khang (chưa thu tiền, VAT 10%)',
-    message:
-      'Xuất gấp 5 Laptop Dell Latitude cho Bệnh viện An Khang (KH005): giá bán chưa thuế 117.500.000 đ (23,5tr/c), VAT 10% (11.750.000 đ), khách hẹn thanh toán sau 15 ngày. Giá vốn xuất kho 91.071.429 đ (theo BQGQ).',
-    priority: 'KHAN_CAP',
-    category: 'BAN_HANG',
-    suggestedVoucherType: 'SALE',
-    partnerId: 'kh-05',
-    amount: 129_250_000,
-    hint: '3 dòng: (1) Nợ 131 / Có 5111: 117.500.000; (2) Nợ 131 / Có 33311: 11.750.000; (3) Nợ 632 / Có 1561: 91.071.429 (dùng Trợ lý sinh định khoản sẽ tự tính giá vốn!).',
-    expectedEntries: [
-      { debitAccount: '131', creditAccount: '5111', amount: 117_500_000, note: 'Doanh thu bán 5 Laptop Dell' },
-      { debitAccount: '131', creditAccount: '33311', amount: 11_750_000, note: 'VAT đầu ra 10%' },
-      { debitAccount: '632', creditAccount: '1561', amount: 91_071_429, note: 'Giá vốn xuất kho 5 Laptop' },
-    ],
-  },
-  {
-    id: 'd5-s5',
-    code: 'N5-B5',
-    dayNumber: 5,
-    stepOrder: 5,
-    workDate: '2026-02-06',
-    virtualTime: '16:15',
-    triggerMinute: 24,
-    sender: 'Trần Thu Hà',
-    senderRole: 'Kế toán trưởng',
-    title: 'Khấu trừ thuế GTGT đầu vào & Rà soát cân đối cuối tuần',
-    message:
-      'Cuối ngày thứ 5, em vào phân hệ Thuế GTGT kiểm tra số dư TK 1331/33311 hoặc lập chứng từ khấu trừ thuế GTGT (ví dụ 10.000.000 đ: Nợ 33311 / Có 1331) để khóa tuần làm việc sạch sẽ nhé!',
-    priority: 'BINH_THUONG',
-    category: 'NOP_THUE',
-    suggestedVoucherType: 'TAX',
-    amount: 10_000_000,
-    hint: 'Khấu trừ thuế GTGT: Nợ TK 33311 / Có TK 1331 — 10.000.000 đ (có thể vào phân hệ Thuế GTGT để xem toàn bộ Tờ khai 01/GTGT).',
-    expectedEntries: [
-      { debitAccount: '33311', creditAccount: '1331', amount: 10_000_000, note: 'Khấu trừ thuế GTGT cuối kỳ' },
-    ],
-  },
+export interface GeneratorContext {
+  dayNumber: number;
+  stepOrder: number;
+  virtualTime: string;
+  triggerMinute: number;
+  partners: Partner[];
+  inventoryItems: InventoryItem[];
+  bankAccounts: BankAccount[];
+  recentArchetypes?: string[];
+}
+
+function pick<T>(arr: readonly T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+function randInt(min: number, max: number): number {
+  return Math.floor(min + Math.random() * (max - min + 1));
+}
+
+function randMillions(minM: number, maxM: number, stepM = 1): number {
+  const steps = Math.max(1, Math.floor((maxM - minM) / stepM));
+  return (minM + randInt(0, steps) * stepM) * 1_000_000;
+}
+
+function randInvoiceNo(): string {
+  return String(randInt(1012, 9985)).padStart(7, '0');
+}
+
+const FALLBACK_CUSTOMERS = [
+  { id: undefined, code: 'KH001', name: 'Công ty TNHH Công nghệ Việt Phát' },
+  { id: undefined, code: 'KH002', name: 'Công ty CP Thương mại Hoàng Gia' },
+  { id: undefined, code: 'KH003', name: 'Hệ thống Siêu thị Điện máy Sao Việt' },
+  { id: undefined, code: 'KH004', name: 'Công ty TNHH Giải pháp Số Nam Á' },
 ];
+
+const FALLBACK_SUPPLIERS = [
+  { id: undefined, code: 'NCC001', name: 'Công ty TNHH Phân phối FPT Synnex' },
+  { id: undefined, code: 'NCC002', name: 'Công ty CP Công nghệ Digiworld' },
+  { id: undefined, code: 'NCC003', name: 'Công ty TNHH Văn phòng phẩm Hồng Hà' },
+  { id: undefined, code: 'NCC004', name: 'Công ty TNHH Logistics Giao Hàng Nhanh' },
+];
+
+const FALLBACK_EMPLOYEES = [
+  { id: undefined, code: 'NV002', name: 'Trần Thị Thu Hà' },
+  { id: undefined, code: 'NV003', name: 'Lê Minh Quân' },
+  { id: undefined, code: 'NV004', name: 'Phạm Hoàng Nam' },
+  { id: undefined, code: 'NV005', name: 'Võ Thị Thanh Thảo' },
+  { id: undefined, code: 'NV006', name: 'Đặng Quốc Bảo' },
+];
+
+const FALLBACK_GOODS = [
+  { code: 'LAP-DELL14', name: 'Laptop Dell Latitude 5440', unit: 'Chiếc', purchasePrice: 18_000_000, salePrice: 23_500_000, vatRate: 10 },
+  { code: 'MON-LG27', name: 'Màn hình LG UltraFine 27"', unit: 'Chiếc', purchasePrice: 6_200_000, salePrice: 8_500_000, vatRate: 10 },
+  { code: 'PRT-HP404', name: 'Máy in Laser HP Pro M404dn', unit: 'Chiếc', purchasePrice: 4_800_000, salePrice: 6_500_000, vatRate: 10 },
+  { code: 'SW-CISCO24', name: 'Switch mạng Cisco 24 Port', unit: 'Bộ', purchasePrice: 5_500_000, salePrice: 7_800_000, vatRate: 10 },
+];
+
+const FALLBACK_BANKS = [
+  { bankName: 'Vietcombank', accountNumber: '0071001234567' },
+  { bankName: 'Techcombank', accountNumber: '19036888999011' },
+  { bankName: 'BIDV', accountNumber: '21510002468135' },
+];
+
+const SENDERS = {
+  director: { sender: 'Nguyễn Minh Anh', senderRole: 'Giám đốc' },
+  chiefAcc: { sender: 'Trần Thu Hương', senderRole: 'Kế toán trưởng' },
+  cashier: { sender: 'Nguyễn Ngọc Linh', senderRole: 'Thủ quỹ' },
+  salesLead: { sender: 'Lê Minh Quân', senderRole: 'Trưởng phòng Kinh doanh' },
+  purchasing: { sender: 'Phạm Hoàng Nam', senderRole: 'Chuyên viên Mua hàng' },
+  warehouse: { sender: 'Đỗ Tuấn Kiệt', senderRole: 'Thủ kho' },
+  hrAdmin: { sender: 'Võ Thị Thanh Thảo', senderRole: 'Hành chính – Nhân sự' },
+  techLead: { sender: 'Đặng Quốc Bảo', senderRole: 'Trưởng nhóm Triển khai DV' },
+};
+
+type ArchetypeBuilder = (ctx: GeneratorContext) => Omit<
+  UrgentTaskDefinition,
+  'id' | 'code' | 'archetype' | 'dayNumber' | 'stepOrder' | 'workDate' | 'virtualTime' | 'triggerMinute'
+>;
+
+function getCustomer(ctx: GeneratorContext) {
+  const list = ctx.partners.filter((p) => p.type === 'CUSTOMER' || p.type === 'BOTH');
+  return list.length > 0 ? pick(list) : pick(FALLBACK_CUSTOMERS);
+}
+
+function getSupplier(ctx: GeneratorContext) {
+  const list = ctx.partners.filter((p) => p.type === 'SUPPLIER' || p.type === 'BOTH');
+  return list.length > 0 ? pick(list) : pick(FALLBACK_SUPPLIERS);
+}
+
+function getEmployee(ctx: GeneratorContext) {
+  const list = ctx.partners.filter((p) => p.type === 'EMPLOYEE');
+  return list.length > 0 ? pick(list) : pick(FALLBACK_EMPLOYEES);
+}
+
+function getGoodItem(ctx: GeneratorContext) {
+  const list = ctx.inventoryItems.filter(
+    (i) => i.accountCode === '1561' && i.purchasePrice > 0 && i.salePrice > 0
+  );
+  return list.length > 0 ? pick(list) : pick(FALLBACK_GOODS);
+}
+
+function getBanks(ctx: GeneratorContext) {
+  const list = ctx.bankAccounts.length >= 2 ? ctx.bankAccounts : FALLBACK_BANKS;
+  const b1 = pick(list);
+  const others = list.filter((b) => b.bankName !== b1.bankName);
+  const b2 = others.length > 0 ? pick(others) : FALLBACK_BANKS[1];
+  return { b1, b2 };
+}
+
+/**
+ * 26 dạng nghiệp vụ Thương mại & Dịch vụ chuẩn Thông tư 99/2025/TT-BTC
+ * sinh ngẫu nhiên đối tượng, mặt hàng, số lượng, số tiền, thuế suất, số hóa đơn.
+ */
+const ARCHETYPES: Record<string, ArchetypeBuilder> = {
+  // 1. Rút TGNH về nhập quỹ TM
+  RUT_TIEN_NH: (ctx) => {
+    const { b1 } = getBanks(ctx);
+    const amount = randMillions(30, 150, 10);
+    return {
+      ...SENDERS.cashier,
+      title: `Rút tiền gửi ${b1.bankName} về nhập quỹ tiền mặt`,
+      message: `Quỹ tiền mặt đang cạn để chi các khoản phát sinh trong ngày. Em lập Phiếu thu rút ${formatVND(amount)} đ từ tài khoản không kỳ hạn ${b1.bankName} (${b1.accountNumber}) về nhập quỹ tiền mặt gấp nhé!`,
+      priority: 'KHAN_CAP',
+      category: 'RUT_TIEN',
+      suggestedVoucherType: 'CASH_RECEIPT',
+      amount,
+      hint: `Phiếu thu (PT): Nợ TK 1111 / Có TK 1121 — ${formatVND(amount)} đ.`,
+      expectedEntries: [
+        { debitAccount: '1111', creditAccount: '1121', amount, note: 'Rút TGNH về nhập quỹ' },
+      ],
+    };
+  },
+
+  // 2. Nộp tiền mặt vào NH
+  NOP_TIEN_NH: (ctx) => {
+    const { b1 } = getBanks(ctx);
+    const amount = randMillions(40, 200, 10);
+    return {
+      ...SENDERS.cashier,
+      title: `Nộp tiền mặt dư quỹ vào tài khoản ${b1.bankName}`,
+      message: `Cuối phiên tồn quỹ tiền mặt vượt định mức an toàn. Em lập Phiếu chi nộp ${formatVND(amount)} đ tiền mặt vào tài khoản không kỳ hạn ${b1.bankName} để chuẩn bị thanh toán cho NCC nhé.`,
+      priority: 'GAP',
+      category: 'NOP_TIEN',
+      suggestedVoucherType: 'CASH_PAYMENT',
+      amount,
+      hint: `Phiếu chi (PC): Nợ TK 1121 / Có TK 1111 — ${formatVND(amount)} đ.`,
+      expectedEntries: [
+        { debitAccount: '1121', creditAccount: '1111', amount, note: 'Nộp tiền mặt vào NH' },
+      ],
+    };
+  },
+
+  // 3. Chuyển tiền nội bộ giữa 2 TK NH (Triệt tiêu = 0)
+  CHUYEN_NOI_BO_NH: (ctx) => {
+    const { b1, b2 } = getBanks(ctx);
+    const amount = randMillions(50, 250, 25);
+    return {
+      ...SENDERS.chiefAcc,
+      title: `Chuyển tiền nội bộ từ ${b1.bankName} sang ${b2.bankName} (triệt tiêu TK 1121)`,
+      message: `Để gom thanh khoản thanh toán lô hàng mới, em chuyển nội bộ ${formatVND(amount)} đ từ TK ${b1.bankName} sang TK ${b2.bankName}. Chú ý Nợ 1121 / Có 1121 sẽ tự triệt tiêu số dư tổng trên TK 1121 bằng 0!`,
+      priority: 'BINH_THUONG',
+      category: 'NOP_TIEN',
+      suggestedVoucherType: 'BANK_PAYMENT',
+      amount,
+      hint: `Báo Nợ / NVK: Nợ TK 1121 / Có TK 1121 — ${formatVND(amount)} đ (tác động ròng trên 1121 = 0).`,
+      expectedEntries: [
+        { debitAccount: '1121', creditAccount: '1121', amount, note: 'Chuyển tiền nội bộ ngân hàng' },
+      ],
+    };
+  },
+
+  // 4. Tạm ứng tiền mặt đi công tác
+  TAM_UNG_TIEN_MAT: (ctx) => {
+    const emp = getEmployee(ctx);
+    const amount = randMillions(8, 25, 1);
+    const city = pick(['Đà Nẵng', 'Hà Nội', 'Cần Thơ', 'Hải Phòng', 'Nha Trang', 'Bình Dương']);
+    return {
+      ...SENDERS.salesLead,
+      title: `Chi tạm ứng tiền mặt cho ${emp.name} đi công tác ${city}`,
+      message: `Giám đốc vừa duyệt Giấy đề nghị tạm ứng cho nhân viên ${emp.name} (${emp.code}) đi công tác gặp khách hàng tại ${city}. Em lập Phiếu chi tạm ứng ${formatVND(amount)} đ tiền mặt ngay để kịp ra sân bay!`,
+      priority: 'KHAN_CAP',
+      category: 'TAM_UNG',
+      suggestedVoucherType: 'CASH_PAYMENT',
+      partnerId: emp.id,
+      amount,
+      hint: `Phiếu chi (PC), chọn đối tượng ${emp.name}: Nợ TK 141 / Có TK 1111 — ${formatVND(amount)} đ.`,
+      expectedEntries: [
+        { debitAccount: '141', creditAccount: '1111', amount, note: 'Tạm ứng công tác tiền mặt' },
+      ],
+    };
+  },
+
+  // 5. Tạm ứng chuyển khoản
+  TAM_UNG_CHUYEN_KHOAN: (ctx) => {
+    const emp = getEmployee(ctx);
+    const amount = randMillions(10, 35, 2);
+    const reason = pick([
+      'triển khai dự án tại khách hàng tỉnh',
+      'mua vật tư thi công & chi phí lưu trú công tác',
+      'tổ chức hội thảo giới thiệu sản phẩm mới',
+    ]);
+    return {
+      ...SENDERS.techLead,
+      title: `Chuyển khoản tạm ứng cho ${emp.name} (${emp.code})`,
+      message: `Nhân viên ${emp.name} đang ở xa cần tạm ứng chuyển khoản ${formatVND(amount)} đ để ${reason}. Em làm Ủy nhiệm chi chuyển ngay từ TK ngân hàng và theo dõi công nợ TK 141 giúp anh nhé!`,
+      priority: 'GAP',
+      category: 'TAM_UNG',
+      suggestedVoucherType: 'BANK_PAYMENT',
+      partnerId: emp.id,
+      amount,
+      hint: `Chi tiền gửi (BN), chọn đối tượng ${emp.name}: Nợ TK 141 / Có TK 1121 — ${formatVND(amount)} đ.`,
+      expectedEntries: [
+        { debitAccount: '141', creditAccount: '1121', amount, note: 'Tạm ứng qua chuyển khoản' },
+      ],
+    };
+  },
+
+  // 6. Quyết toán tạm ứng CÙNG KỲ (có hoàn ứng tiền mặt)
+  QTTU_CUNG_KY_HOAN_UNG: (ctx) => {
+    const emp = getEmployee(ctx);
+    const advance = randMillions(15, 25, 5);
+    const invoiceNet = randMillions(6, 10, 1);
+    const vatRate = pick([8, 10]);
+    const vatAmt = Math.round((invoiceNet * vatRate) / 100);
+    const billAmt = randInt(10, 25) * 100_000;
+    const totalSpent = invoiceNet + vatAmt + billAmt;
+    const refund = advance - totalSpent;
+    const expAcc = pick(['6417', '6427']);
+    const dept = expAcc === '6417' ? 'Bán hàng (TK 6417)' : 'Quản lý DN (TK 6427)';
+    const invNo = randInvoiceNo();
+
+    return {
+      ...SENDERS.chiefAcc,
+      title: `Quyết toán tạm ứng CÙNG KỲ + Hoàn ứng — ${emp.name}`,
+      message: `Nhân viên ${emp.name} (${emp.code}) vừa đi công tác về (đã tạm ứng ${formatVND(advance)} đ), nộp đầy đủ chứng từ bộ phận ${dept}: (1) Hóa đơn GTGT số ${invNo} vé máy bay + khách sạn giá chưa thuế ${formatVND(invoiceNet)} đ (VAT ${vatRate}% = ${formatVND(vatAmt)} đ), (2) Bill taxi & ăn uống ${formatVND(billAmt)} đ (không VAT). Tổng chi ${formatVND(totalSpent)} đ, nhân viên nộp tiền mặt hoàn ứng ${formatVND(refund)} đ. Em lập Quyết toán tạm ứng (Cùng kỳ) và Ghi sổ ngay!`,
+      priority: 'KHAN_CAP',
+      category: 'QUYET_TOAN',
+      suggestedVoucherType: 'ADVANCE_SETTLEMENT',
+      requiresAdvanceSettlementModal: true,
+      partnerId: emp.id,
+      amount: advance,
+      hint: `Chọn Quyết toán CÙNG KỲ: Nợ ${expAcc} (${formatVND(invoiceNet + billAmt)} đ), Nợ 1331 (${formatVND(vatAmt)} đ) / Có 141 (${formatVND(totalSpent)} đ) + Hoàn ứng Nợ 1111 / Có 141 (${formatVND(refund)} đ).`,
+      expectedEntries: [
+        { debitAccount: expAcc, creditAccount: '141', amount: invoiceNet + billAmt, note: 'Chi phí công tác (HĐ + Bill)' },
+        { debitAccount: '1331', creditAccount: '141', amount: vatAmt, note: `VAT ${vatRate}% HĐ công tác` },
+        { debitAccount: '1111', creditAccount: '141', amount: refund, note: 'Nhân viên hoàn ứng tiền mặt' },
+      ],
+    };
+  },
+
+  // 7. Quyết toán tạm ứng CÙNG KỲ (chi vượt tạm ứng -> công ty chi bổ sung)
+  QTTU_CUNG_KY_CHI_THEM: (ctx) => {
+    const emp = getEmployee(ctx);
+    const advance = 10_000_000;
+    const invoiceNet = randMillions(10, 13, 1);
+    const vatRate = 10;
+    const vatAmt = Math.round((invoiceNet * vatRate) / 100);
+    const billAmt = randInt(8, 18) * 100_000;
+    const totalSpent = invoiceNet + vatAmt + billAmt;
+    const extraPay = totalSpent - advance;
+    const invNo = randInvoiceNo();
+
+    return {
+      ...SENDERS.hrAdmin,
+      title: `Quyết toán tạm ứng CÙNG KỲ (Chi bổ sung) — ${emp.name}`,
+      message: `${emp.name} (${emp.code}) tạm ứng ${formatVND(advance)} đ nhưng thực chi công tác vượt mức (đã có Sếp phê duyệt): HĐ GTGT số ${invNo} giá chưa thuế ${formatVND(invoiceNet)} đ (VAT 10% = ${formatVND(vatAmt)} đ) + Bill tiếp khách/đi lại ${formatVND(billAmt)} đ (chi phí bán hàng TK 6417). Tổng chi ${formatVND(totalSpent)} đ → Công ty chi tiền mặt thanh toán thêm ${formatVND(extraPay)} đ cho nhân viên!`,
+      priority: 'GAP',
+      category: 'QUYET_TOAN',
+      suggestedVoucherType: 'ADVANCE_SETTLEMENT',
+      requiresAdvanceSettlementModal: true,
+      partnerId: emp.id,
+      amount: totalSpent,
+      hint: `Quyết toán CÙNG KỲ: Nợ 6417 (${formatVND(invoiceNet + billAmt)} đ), Nợ 1331 (${formatVND(vatAmt)} đ) / Có 141 + Chi thêm cho NV: Nợ 141 / Có 1111 (${formatVND(extraPay)} đ).`,
+      expectedEntries: [
+        { debitAccount: '6417', creditAccount: '141', amount: invoiceNet + billAmt, note: 'Chi phí công tác' },
+        { debitAccount: '1331', creditAccount: '141', amount: vatAmt, note: 'Thuế GTGT 10%' },
+        { debitAccount: '141', creditAccount: '1111', amount: extraPay, note: 'Chi bổ sung cho nhân viên' },
+      ],
+    };
+  },
+
+  // 8. Chi phí công tác KHÁC KỲ — Bước 1 (Trích trước 335 cuối kỳ)
+  QTTU_KHAC_KY_B1_TRICH_TRUOC: (ctx) => {
+    const emp = getEmployee(ctx);
+    const estAmt = randInt(55, 135) * 100_000;
+    const expAcc = pick(['6417', '6427']);
+    return {
+      ...SENDERS.chiefAcc,
+      title: `Trích trước chi phí công tác KHÁC KỲ (Bước 1 — TK 335) — ${emp.name}`,
+      message: `Cuối kỳ ${emp.name} (${emp.code}) đã hoàn thành chuyến công tác và gửi Bill/Bảng kê tạm tính ${formatVND(estAmt)} đ (bộ phận ${expAcc === '6417' ? 'Bán hàng 6417' : 'QLDN 6427'}), nhưng khách sạn & hãng bay sang tháng sau mới xuất Hóa đơn GTGT. Em hạch toán KHÁC KỲ — Bước 1 (Trích trước vào TK 335) để ghi nhận đúng kỳ chi phí nhé!`,
+      priority: 'GAP',
+      category: 'QUYET_TOAN',
+      suggestedVoucherType: 'ADVANCE_SETTLEMENT',
+      requiresAdvanceSettlementModal: true,
+      partnerId: emp.id,
+      amount: estAmt,
+      hint: `Mở Quyết toán tạm ứng → Chọn KHÁC KỲ Bước 1 (Trích trước cuối kỳ N): Nợ TK ${expAcc} / Có TK 335 — ${formatVND(estAmt)} đ.`,
+      expectedEntries: [
+        { debitAccount: expAcc, creditAccount: '335', amount: estAmt, note: 'Trích trước chi phí công tác chưa có HĐ' },
+      ],
+    };
+  },
+
+  // 9. Chi phí công tác KHÁC KỲ — Bước 2 (Kỳ sau HĐ về, bù trừ 335 + hoàn ứng)
+  QTTU_KHAC_KY_B2_QUYET_TOAN: (ctx) => {
+    const emp = getEmployee(ctx);
+    const advance = 15_000_000;
+    const priorAccrued = randInt(75, 95) * 100_000;
+    const extraDiff = randInt(4, 12) * 100_000;
+    const actualNet = priorAccrued + extraDiff;
+    const vatAmt = Math.round(actualNet * 0.08);
+    const totalActual = actualNet + vatAmt;
+    const refund = advance - totalActual;
+    const invNo = randInvoiceNo();
+
+    return {
+      ...SENDERS.chiefAcc,
+      title: `Quyết toán công tác KHÁC KỲ (Bước 2 — Bù trừ 335) — ${emp.name}`,
+      message: `Hóa đơn GTGT số ${invNo} chuyến công tác kỳ trước của ${emp.name} (${emp.code}) vừa về! Kỳ trước đã tạm ứng ${formatVND(advance)} đ và trích trước vào TK 335 số tiền ${formatVND(priorAccrued)} đ. Nay HĐ GTGT thực tế ghi giá chưa thuế ${formatVND(actualNet)} đ (chênh lệch tăng ${formatVND(extraDiff)} đ đưa vào TK 6417), thuế GTGT 8% = ${formatVND(vatAmt)} đ (tổng ${formatVND(totalActual)} đ). Nhân viên hoàn ứng tiền mặt ${formatVND(refund)} đ. Em quyết toán Bước 2 & ghi sổ nhé!`,
+      priority: 'KHAN_CAP',
+      category: 'QUYET_TOAN',
+      suggestedVoucherType: 'ADVANCE_SETTLEMENT',
+      requiresAdvanceSettlementModal: true,
+      partnerId: emp.id,
+      amount: advance,
+      hint: `KHÁC KỲ Bước 2: Nợ 335 (${formatVND(priorAccrued)} đ), Nợ 6417 (${formatVND(extraDiff)} đ), Nợ 1331 (${formatVND(vatAmt)} đ) / Có 141 + Hoàn ứng Nợ 1111 / Có 141 (${formatVND(refund)} đ).`,
+      expectedEntries: [
+        { debitAccount: '335', creditAccount: '141', amount: priorAccrued, note: 'Bù trừ chi phí đã trích trước kỳ trước' },
+        { debitAccount: '6417', creditAccount: '141', amount: extraDiff, note: 'Chênh lệch tăng so với trích trước' },
+        { debitAccount: '1331', creditAccount: '141', amount: vatAmt, note: 'Thuế GTGT 8% khi HĐ về' },
+        { debitAccount: '1111', creditAccount: '141', amount: refund, note: 'Hoàn ứng phần thừa tiền mặt' },
+      ],
+    };
+  },
+
+  // 10. Mua hàng hóa nhập kho chưa trả tiền NCC (kèm HĐ GTGT)
+  MUA_HANG_NHAP_KHO: (ctx) => {
+    const sup = getSupplier(ctx);
+    const item = getGoodItem(ctx);
+    const qty = randInt(3, 15);
+    const netAmt = qty * item.purchasePrice;
+    const vatRate = item.vatRate || 10;
+    const vatAmt = Math.round((netAmt * vatRate) / 100);
+    const total = netAmt + vatAmt;
+    const invNo = randInvoiceNo();
+
+    return {
+      ...SENDERS.purchasing,
+      title: `Nhập kho ${qty} ${item.unit} ${item.name} từ ${sup.name}`,
+      message: `Lô hàng ${qty} ${item.unit} ${item.name} (đơn giá chưa VAT ${formatVND(item.purchasePrice)} đ) từ ${sup.name} vừa về kho kèm HĐ GTGT số ${invNo} (VAT ${vatRate}% = ${formatVND(vatAmt)} đ), công nợ trả sau 30 ngày. Em lập Chứng từ mua hàng nhập kho ngay nhé!`,
+      priority: 'GAP',
+      category: 'CHI_NCC',
+      suggestedVoucherType: 'PURCHASE',
+      partnerId: sup.id,
+      amount: total,
+      hint: `Chứng từ mua hàng (MH), chọn NCC ${sup.name}, kèm HĐ ${invNo}: Nợ 1561 (${formatVND(netAmt)} đ), Nợ 1331 (${formatVND(vatAmt)} đ) / Có 331 (${formatVND(total)} đ).`,
+      expectedEntries: [
+        { debitAccount: '1561', creditAccount: '331', amount: netAmt, note: `Nhập kho ${qty} ${item.code}` },
+        { debitAccount: '1331', creditAccount: '331', amount: vatAmt, note: `Thuế GTGT ${vatRate}%` },
+      ],
+    };
+  },
+
+  // 11. Mua hàng hóa + Chi phí vận chuyển mua hàng (TK 1562)
+  MUA_HANG_CO_CHI_PHI_1562: (ctx) => {
+    const sup = getSupplier(ctx);
+    const item = getGoodItem(ctx);
+    const qty = randInt(4, 12);
+    const goodsAmt = qty * item.purchasePrice;
+    const freightAmt = randInt(15, 45) * 100_000;
+    const vatAmt = Math.round((goodsAmt + freightAmt) * 0.1);
+    const total = goodsAmt + freightAmt + vatAmt;
+    const invNo = randInvoiceNo();
+
+    return {
+      ...SENDERS.warehouse,
+      title: `Nhập kho hàng hóa + Chi phí vận chuyển mua hàng (TK 1562)`,
+      message: `Kho vừa nhận ${qty} ${item.unit} ${item.name} của ${sup.name} (giá hàng chưa VAT ${formatVND(goodsAmt)} đ) và chi phí bốc xếp/vận chuyển mua hàng tính vào giá gốc ${formatVND(freightAmt)} đ (HĐ số ${invNo}, VAT 10% chung = ${formatVND(vatAmt)} đ), chưa thanh toán NCC. Em hạch toán tách rõ 1561 và 1562 nhé!`,
+      priority: 'GAP',
+      category: 'CHI_NCC',
+      suggestedVoucherType: 'PURCHASE',
+      partnerId: sup.id,
+      amount: total,
+      hint: `Chứng từ mua hàng (MH): Nợ 1561 (${formatVND(goodsAmt)} đ), Nợ 1562 (${formatVND(freightAmt)} đ), Nợ 1331 (${formatVND(vatAmt)} đ) / Có 331 (${formatVND(total)} đ).`,
+      expectedEntries: [
+        { debitAccount: '1561', creditAccount: '331', amount: goodsAmt, note: 'Giá mua hàng hóa' },
+        { debitAccount: '1562', creditAccount: '331', amount: freightAmt, note: 'Chi phí vận chuyển mua hàng' },
+        { debitAccount: '1331', creditAccount: '331', amount: vatAmt, note: 'Thuế GTGT 10%' },
+      ],
+    };
+  },
+
+  // 12. Thanh toán công nợ NCC qua chuyển khoản
+  TRA_NO_NCC_CK: (ctx) => {
+    const sup = getSupplier(ctx);
+    const { b1 } = getBanks(ctx);
+    const amount = randMillions(35, 180, 5);
+    return {
+      ...SENDERS.director,
+      title: `Chuyển khoản thanh toán công nợ cho ${sup.name}`,
+      message: `Đến hạn thanh toán công nợ cho ${sup.name} (${sup.code}) rồi, bên họ đang giục để xuất tiếp lô hàng tuần này. Em lập Báo Nợ chuyển khoản ${formatVND(amount)} đ từ ${b1.bankName} trả nợ ngay nhé!`,
+      priority: 'KHAN_CAP',
+      category: 'CHI_NCC',
+      suggestedVoucherType: 'BANK_PAYMENT',
+      partnerId: sup.id,
+      amount,
+      hint: `Chi tiền gửi (BN), chọn NCC ${sup.name}: Nợ TK 331 / Có TK 1121 — ${formatVND(amount)} đ.`,
+      expectedEntries: [
+        { debitAccount: '331', creditAccount: '1121', amount, note: `Thanh toán nợ ${sup.code}` },
+      ],
+    };
+  },
+
+  // 13. Thanh toán công nợ NCC bằng tiền mặt (đơn hàng nhỏ < 20tr)
+  TRA_NO_NCC_TM: (ctx) => {
+    const sup = getSupplier(ctx);
+    const amount = randMillions(5, 18, 1);
+    return {
+      ...SENDERS.purchasing,
+      title: `Chi tiền mặt thanh toán đơn hàng nhỏ cho ${sup.name}`,
+      message: `Nhân viên giao hàng bên ${sup.name} đang ngồi chờ thu tiền mặt thanh toán công nợ đơn hàng trị giá ${formatVND(amount)} đ (dưới 20 triệu). Em xuất Phiếu chi tiền mặt thanh toán cho họ nhé!`,
+      priority: 'GAP',
+      category: 'CHI_NCC',
+      suggestedVoucherType: 'CASH_PAYMENT',
+      partnerId: sup.id,
+      amount,
+      hint: `Phiếu chi (PC), chọn NCC ${sup.name}: Nợ TK 331 / Có TK 1111 — ${formatVND(amount)} đ.`,
+      expectedEntries: [
+        { debitAccount: '331', creditAccount: '1111', amount, note: `Trả nợ tiền mặt ${sup.code}` },
+      ],
+    };
+  },
+
+  // 14. Ứng trước tiền hàng cho NCC (331 dư Nợ)
+  UNG_TRUOC_NCC: (ctx) => {
+    const sup = getSupplier(ctx);
+    const amount = randMillions(40, 120, 10);
+    return {
+      ...SENDERS.purchasing,
+      title: `Chuyển khoản đặt cọc / ứng trước tiền hàng cho ${sup.name}`,
+      message: `${sup.name} yêu cầu đặt cọc trước ${formatVND(amount)} đ để giữ hàng khuyến mãi cho đợt giao tới. Em chuyển khoản ứng trước cho NCC (ghi Nợ TK 331) ngay trong hôm nay giúp anh nhé!`,
+      priority: 'GAP',
+      category: 'CHI_NCC',
+      suggestedVoucherType: 'BANK_PAYMENT',
+      partnerId: sup.id,
+      amount,
+      hint: `Chi tiền gửi (BN), chọn NCC ${sup.name}: Nợ TK 331 / Có TK 1121 — ${formatVND(amount)} đ (phản ánh khoản Trả trước cho người bán).`,
+      expectedEntries: [
+        { debitAccount: '331', creditAccount: '1121', amount, note: 'Ứng trước tiền hàng cho NCC' },
+      ],
+    };
+  },
+
+  // 15. Bán hàng B2B ghi công nợ KH (131) + Giá vốn xuất kho
+  BAN_HANG_CONG_NO: (ctx) => {
+    const cus = getCustomer(ctx);
+    const item = getGoodItem(ctx);
+    const qty = randInt(2, 10);
+    const revAmt = qty * item.salePrice;
+    const vatRate = item.vatRate || 10;
+    const vatAmt = Math.round((revAmt * vatRate) / 100);
+    const total = revAmt + vatAmt;
+    const cogsAmt = qty * item.purchasePrice;
+    const invNo = randInvoiceNo();
+
+    return {
+      ...SENDERS.salesLead,
+      title: `Xuất bán ${qty} ${item.unit} ${item.name} cho ${cus.name} (Công nợ)`,
+      message: `Kinh doanh vừa chốt giao ${qty} ${item.unit} ${item.name} cho ${cus.name}, đơn giá bán chưa VAT ${formatVND(item.salePrice)} đ (HĐ đầu ra số ${invNo}, VAT ${vatRate}% = ${formatVND(vatAmt)} đ), khách thanh toán sau 15 ngày. Giá vốn xuất kho ${formatVND(item.purchasePrice)} đ/${item.unit} (tổng giá vốn ${formatVND(cogsAmt)} đ). Em lập Chứng từ bán hàng + ghi nhận giá vốn ngay!`,
+      priority: 'KHAN_CAP',
+      category: 'BAN_HANG',
+      suggestedVoucherType: 'SALE',
+      partnerId: cus.id,
+      amount: total,
+      hint: `Chứng từ bán hàng (BH), chọn KH ${cus.name}: Nợ 131 / Có 5111 (${formatVND(revAmt)} đ), Có 33311 (${formatVND(vatAmt)} đ) + Giá vốn Nợ 632 / Có 1561 (${formatVND(cogsAmt)} đ).`,
+      expectedEntries: [
+        { debitAccount: '131', creditAccount: '5111', amount: revAmt, note: 'Doanh thu bán hàng hóa' },
+        { debitAccount: '131', creditAccount: '33311', amount: vatAmt, note: `VAT đầu ra ${vatRate}%` },
+        { debitAccount: '632', creditAccount: '1561', amount: cogsAmt, note: 'Giá vốn hàng xuất bán' },
+      ],
+    };
+  },
+
+  // 16. Bán hàng thu tiền ngay qua chuyển khoản + Giá vốn
+  BAN_HANG_THU_TIEN_NGAY: (ctx) => {
+    const cus = getCustomer(ctx);
+    const item = getGoodItem(ctx);
+    const qty = randInt(1, 6);
+    const revAmt = qty * item.salePrice;
+    const vatRate = item.vatRate || 10;
+    const vatAmt = Math.round((revAmt * vatRate) / 100);
+    const total = revAmt + vatAmt;
+    const cogsAmt = qty * item.purchasePrice;
+    const invNo = randInvoiceNo();
+    const isCash = total < 19_000_000;
+    const cashAcc = isCash ? '1111' : '1121';
+    const methodLabel = isCash ? 'tiền mặt tại quầy' : 'chuyển khoản ngân hàng';
+
+    return {
+      ...SENDERS.salesLead,
+      title: `Bán ${qty} ${item.unit} ${item.name} thu ${methodLabel} ngay`,
+      message: `${cus.name} mua ${qty} ${item.unit} ${item.name} (đơn giá chưa VAT ${formatVND(item.salePrice)} đ, HĐ số ${invNo}, VAT ${vatRate}% = ${formatVND(vatAmt)} đ) và đã thanh toán đủ ${formatVND(total)} đ bằng ${methodLabel}. Giá vốn xuất kho ${formatVND(cogsAmt)} đ. Em xuất hóa đơn & hạch toán bán hàng ngay nhé!`,
+      priority: 'GAP',
+      category: 'BAN_HANG',
+      suggestedVoucherType: 'SALE',
+      partnerId: cus.id,
+      amount: total,
+      hint: `Chứng từ bán hàng (BH): Nợ ${cashAcc} / Có 5111 (${formatVND(revAmt)} đ), Có 33311 (${formatVND(vatAmt)} đ) + Giá vốn Nợ 632 / Có 1561 (${formatVND(cogsAmt)} đ).`,
+      expectedEntries: [
+        { debitAccount: cashAcc, creditAccount: '5111', amount: revAmt, note: 'Doanh thu bán hàng thu ngay' },
+        { debitAccount: cashAcc, creditAccount: '33311', amount: vatAmt, note: `Thuế GTGT đầu ra ${vatRate}%` },
+        { debitAccount: '632', creditAccount: '1561', amount: cogsAmt, note: 'Giá vốn hàng xuất bán' },
+      ],
+    };
+  },
+
+  // 17. Doanh thu cung cấp dịch vụ (TK 5113)
+  DOANH_THU_DICH_VU: (ctx) => {
+    const cus = getCustomer(ctx);
+    const revAmt = randMillions(20, 90, 5);
+    const vatRate = pick([8, 10]);
+    const vatAmt = Math.round((revAmt * vatRate) / 100);
+    const total = revAmt + vatAmt;
+    const invNo = randInvoiceNo();
+    const svcName = pick([
+      'Dịch vụ triển khai & cài đặt hệ thống ERP',
+      'Dịch vụ bảo trì hạ tầng CNTT định kỳ quý',
+      'Dịch vụ tư vấn chuyển đổi số doanh nghiệp',
+      'Gói đào tạo vận hành phần mềm & hỗ trợ kỹ thuật',
+    ]);
+    const paidNow = Math.random() > 0.5;
+    const debitAcc = paidNow ? '1121' : '131';
+
+    return {
+      ...SENDERS.techLead,
+      title: `Nghiệm thu & xuất HĐ ${svcName} — ${cus.name}`,
+      message: `Khách hàng ${cus.name} vừa ký Biên bản nghiệm thu "${svcName}" trị giá chưa thuế ${formatVND(revAmt)} đ (HĐ số ${invNo}, VAT ${vatRate}% = ${formatVND(vatAmt)} đ, tổng ${formatVND(total)} đ). Khách ${paidNow ? 'đã chuyển khoản thanh toán ngay' : 'ghi công nợ thanh toán trong 15 ngày'}. Em hạch toán doanh thu dịch vụ (TK 5113) ngay nhé!`,
+      priority: 'GAP',
+      category: 'BAN_HANG',
+      suggestedVoucherType: 'SALE',
+      partnerId: cus.id,
+      amount: total,
+      hint: `Chứng từ bán hàng (BH): Nợ ${debitAcc} / Có TK 5113 (${formatVND(revAmt)} đ), Có TK 33311 (${formatVND(vatAmt)} đ).`,
+      expectedEntries: [
+        { debitAccount: debitAcc, creditAccount: '5113', amount: revAmt, note: 'Doanh thu cung cấp dịch vụ' },
+        { debitAccount: debitAcc, creditAccount: '33311', amount: vatAmt, note: `Thuế GTGT ${vatRate}%` },
+      ],
+    };
+  },
+
+  // 18. Kết chuyển giá vốn dịch vụ (154 -> 632)
+  KET_CHUYEN_GIA_VON_DV: () => {
+    const amount = randMillions(12, 48, 2);
+    return {
+      ...SENDERS.chiefAcc,
+      title: `Kết chuyển giá vốn dự án dịch vụ đã nghiệm thu (TK 154 → 632)`,
+      message: `Chi phí nhân công và công cụ triển khai dự án dịch vụ vừa nghiệm thu đang treo trên TK 154 là ${formatVND(amount)} đ. Em lập Chứng từ nghiệp vụ khác kết chuyển sang Giá vốn dịch vụ (TK 632) để khớp doanh thu nhé!`,
+      priority: 'BINH_THUONG',
+      category: 'BAN_HANG',
+      suggestedVoucherType: 'GENERAL',
+      amount,
+      hint: `Chứng từ nghiệp vụ khác (NVK): Nợ TK 632 / Có TK 154 — ${formatVND(amount)} đ.`,
+      expectedEntries: [
+        { debitAccount: '632', creditAccount: '154', amount, note: 'Kết chuyển giá vốn dịch vụ' },
+      ],
+    };
+  },
+
+  // 19. Xuất kho hàng hóa làm quà tặng / khuyến mãi bán hàng
+  XUAT_KHO_KHUYEN_MAI: (ctx) => {
+    const item = getGoodItem(ctx);
+    const qty = randInt(1, 3);
+    const amount = qty * item.purchasePrice;
+    return {
+      ...SENDERS.warehouse,
+      title: `Xuất kho ${qty} ${item.unit} ${item.name} làm quà tặng hội nghị KH`,
+      message: `Phòng Kinh doanh đã có phiếu duyệt xuất kho ${qty} ${item.unit} ${item.name} (giá vốn ${formatVND(item.purchasePrice)} đ/${item.unit}, tổng ${formatVND(amount)} đ) làm quà tặng khuyến mãi tri ân khách hàng VIP. Em lập Phiếu xuất kho đưa vào Chi phí bán hàng khác (TK 6418) nhé!`,
+      priority: 'BINH_THUONG',
+      category: 'BAN_HANG',
+      suggestedVoucherType: 'INVENTORY_OUT',
+      amount,
+      hint: `Phiếu xuất kho (XK): Nợ TK 6418 / Có TK 1561 — ${formatVND(amount)} đ.`,
+      expectedEntries: [
+        { debitAccount: '6418', creditAccount: '1561', amount, note: 'Xuất kho hàng hóa khuyến mãi' },
+      ],
+    };
+  },
+
+  // 20. Thu hồi công nợ Khách hàng qua NH / TM
+  THU_NO_KHACH_HANG: (ctx) => {
+    const cus = getCustomer(ctx);
+    const { b1 } = getBanks(ctx);
+    const amount = randMillions(25, 160, 5);
+    const isCash = amount <= 15_000_000;
+    return {
+      ...SENDERS.cashier,
+      title: `Khách hàng ${cus.name} thanh toán công nợ (${isCash ? 'TM' : b1.bankName})`,
+      message: `${isCash ? 'Nhân viên bên' : `Tài khoản ${b1.bankName} vừa báo Có từ`} ${cus.name} (${cus.code}) thanh toán công nợ số tiền ${formatVND(amount)} đ. Em lập chứng từ thu tiền và cấn trừ công nợ TK 131 ngay để cập nhật số dư nhé!`,
+      priority: 'GAP',
+      category: 'THU_KH',
+      suggestedVoucherType: isCash ? 'CASH_RECEIPT' : 'BANK_RECEIPT',
+      partnerId: cus.id,
+      amount,
+      hint: `${isCash ? 'Phiếu thu (PT)' : 'Báo Có (BC)'}, chọn KH ${cus.name}: Nợ TK ${isCash ? '1111' : '1121'} / Có TK 131 — ${formatVND(amount)} đ.`,
+      expectedEntries: [
+        { debitAccount: isCash ? '1111' : '1121', creditAccount: '131', amount, note: `Thu nợ ${cus.code}` },
+      ],
+    };
+  },
+
+  // 21. Khách hàng ứng trước theo hợp đồng (131 dư Có)
+  KHACH_UNG_TRUOC: (ctx) => {
+    const cus = getCustomer(ctx);
+    const { b1 } = getBanks(ctx);
+    const amount = randMillions(30, 100, 10);
+    return {
+      ...SENDERS.salesLead,
+      title: `Nhận tiền đặt cọc hợp đồng từ ${cus.name}`,
+      message: `${cus.name} vừa chuyển khoản đặt cọc 30% giá trị hợp đồng số tiền ${formatVND(amount)} đ vào TK ${b1.bankName} (chưa giao hàng). Em lập Báo Có ghi nhận khoản Người mua trả tiền trước trên TK 131 nhé!`,
+      priority: 'BINH_THUONG',
+      category: 'THU_KH',
+      suggestedVoucherType: 'BANK_RECEIPT',
+      partnerId: cus.id,
+      amount,
+      hint: `Thu tiền gửi (BC), chọn KH ${cus.name}: Nợ TK 1121 / Có TK 131 — ${formatVND(amount)} đ.`,
+      expectedEntries: [
+        { debitAccount: '1121', creditAccount: '131', amount, note: 'Khách hàng đặt cọc trước' },
+      ],
+    };
+  },
+
+  // 22. Chi phí dịch vụ mua ngoài QLDN (Thuê VP / Điện nước / Internet / SaaS)
+  CHI_PHI_QLDN_HOA_DON: () => {
+    const item = pick([
+      { name: 'tiền thuê văn phòng tháng này', net: randMillions(22, 45, 2), vatRate: 10, payBank: true },
+      { name: 'tiền điện nước & phí quản lý tòa nhà', net: randInt(45, 95) * 100_000, vatRate: 8, payBank: true },
+      { name: 'cước Internet cáp quang & phần mềm quản trị SaaS', net: randInt(30, 80) * 100_000, vatRate: 10, payBank: true },
+      { name: 'dịch vụ vệ sinh & bảo vệ văn phòng', net: randInt(40, 85) * 100_000, vatRate: 8, payBank: false },
+    ]);
+    const vatAmt = Math.round((item.net * item.vatRate) / 100);
+    const total = item.net + vatAmt;
+    const payAcc = item.payBank ? '1121' : '1111';
+    const invNo = randInvoiceNo();
+
+    return {
+      ...SENDERS.hrAdmin,
+      title: `Thanh toán ${item.name} (kèm HĐ GTGT số ${invNo})`,
+      message: `Hành chính vừa nhận Hóa đơn GTGT số ${invNo} thanh toán ${item.name}: giá chưa thuế ${formatVND(item.net)} đ, VAT ${item.vatRate}% = ${formatVND(vatAmt)} đ (tổng ${formatVND(total)} đ). Em chi trả bằng ${item.payBank ? 'chuyển khoản ngân hàng' : 'tiền mặt'} và kê khai thuế đầu vào giúp chị nhé!`,
+      priority: 'GAP',
+      category: 'CHI_PHI',
+      suggestedVoucherType: item.payBank ? 'BANK_PAYMENT' : 'CASH_PAYMENT',
+      amount: total,
+      hint: `${item.payBank ? 'Chi tiền gửi (BN)' : 'Phiếu chi (PC)'}, tích kèm HĐ GTGT ${invNo}: Nợ TK 6427 (${formatVND(item.net)} đ), Nợ TK 1331 (${formatVND(vatAmt)} đ) / Có TK ${payAcc} (${formatVND(total)} đ).`,
+      expectedEntries: [
+        { debitAccount: '6427', creditAccount: payAcc, amount: item.net, note: `Chi phí ${item.name}` },
+        { debitAccount: '1331', creditAccount: payAcc, amount: vatAmt, note: `VAT ${item.vatRate}%` },
+      ],
+    };
+  },
+
+  // 23. Chi phí bán hàng (Quảng cáo / Vận chuyển giao hàng cho khách)
+  CHI_PHI_BAN_HANG_HOA_DON: () => {
+    const item = pick([
+      { name: 'dịch vụ chạy quảng cáo Google & Facebook Ads', net: randMillions(8, 28, 2), vatRate: 10 },
+      { name: 'cước vận chuyển giao hàng hỏa tốc cho khách', net: randInt(25, 75) * 100_000, vatRate: 8 },
+      { name: 'dịch vụ thiết kế POSM & gian hàng triển lãm', net: randMillions(10, 24, 2), vatRate: 8 },
+    ]);
+    const vatAmt = Math.round((item.net * item.vatRate) / 100);
+    const total = item.net + vatAmt;
+    const invNo = randInvoiceNo();
+
+    return {
+      ...SENDERS.salesLead,
+      title: `Thanh toán ${item.name} (HĐ ${invNo})`,
+      message: `Phòng Kinh doanh cần chuyển khoản thanh toán gấp ${item.name} theo Hóa đơn GTGT số ${invNo}: giá chưa thuế ${formatVND(item.net)} đ, VAT ${item.vatRate}% = ${formatVND(vatAmt)} đ (tổng ${formatVND(total)} đ). Em hạch toán vào Chi phí dịch vụ mua ngoài bán hàng (TK 6417) nhé!`,
+      priority: 'GAP',
+      category: 'CHI_PHI',
+      suggestedVoucherType: 'BANK_PAYMENT',
+      amount: total,
+      hint: `Chi tiền gửi (BN) kèm HĐ GTGT ${invNo}: Nợ TK 6417 (${formatVND(item.net)} đ), Nợ TK 1331 (${formatVND(vatAmt)} đ) / Có TK 1121 (${formatVND(total)} đ).`,
+      expectedEntries: [
+        { debitAccount: '6417', creditAccount: '1121', amount: item.net, note: item.name },
+        { debitAccount: '1331', creditAccount: '1121', amount: vatAmt, note: `Thuế GTGT ${item.vatRate}%` },
+      ],
+    };
+  },
+
+  // 24. Mua VPP / Đồ dùng văn phòng / Tiếp khách có HĐ GTGT
+  CHI_PHI_VPP_TIEP_KHACH: () => {
+    const isVpp = Math.random() > 0.45;
+    const net = isVpp ? randInt(15, 55) * 100_000 : randInt(25, 85) * 100_000;
+    const vatRate = 8;
+    const vatAmt = Math.round((net * vatRate) / 100);
+    const total = net + vatAmt;
+    const invNo = randInvoiceNo();
+    const expAcc = isVpp ? '6423' : '6418';
+
+    return {
+      ...SENDERS.hrAdmin,
+      title: isVpp
+        ? `Chi tiền mặt mua văn phòng phẩm dùng ngay (HĐ ${invNo})`
+        : `Chi phí tiếp khách hàng đối tác có HĐ GTGT & Bill (HĐ ${invNo})`,
+      message: isVpp
+        ? `Vừa mua giấy in, mực in và đồ dùng văn phòng xuất dùng ngay cho khối văn phòng (HĐ GTGT số ${invNo}): giá chưa thuế ${formatVND(net)} đ, VAT 8% = ${formatVND(vatAmt)} đ (tổng ${formatVND(total)} đ), thanh toán bằng tiền mặt. Em hạch toán vào TK 6423 nhé!`
+        : `Sếp vừa đi tiếp khách hàng ký hợp đồng mới, gửi về Hóa đơn GTGT nhà hàng số ${invNo} kèm Bill món ăn: giá chưa thuế ${formatVND(net)} đ, VAT 8% = ${formatVND(vatAmt)} đ (tổng ${formatVND(total)} đ), chi bằng tiền mặt. Em hạch toán vào Chi phí bằng tiền khác bán hàng (TK 6418)!`,
+      priority: 'BINH_THUONG',
+      category: 'CHI_PHI',
+      suggestedVoucherType: 'CASH_PAYMENT',
+      amount: total,
+      hint: `Phiếu chi (PC) kèm HĐ GTGT ${invNo}: Nợ TK ${expAcc} (${formatVND(net)} đ), Nợ TK 1331 (${formatVND(vatAmt)} đ) / Có TK 1111 (${formatVND(total)} đ).`,
+      expectedEntries: [
+        { debitAccount: expAcc, creditAccount: '1111', amount: net, note: isVpp ? 'Đồ dùng văn phòng' : 'Chi phí tiếp khách' },
+        { debitAccount: '1331', creditAccount: '1111', amount: vatAmt, note: 'Thuế GTGT 8%' },
+      ],
+    };
+  },
+
+  // 25. Nộp Thuế GTGT / Thuế TNDN / BHXH / Khấu trừ thuế GTGT
+  NOP_THUE_BHXH: () => {
+    const mode = pick(['VAT', 'CIT', 'BHXH', 'DEDUCT'] as const);
+    if (mode === 'DEDUCT') {
+      const amount = randMillions(10, 45, 5);
+      return {
+        ...SENDERS.chiefAcc,
+        title: `Lập bút toán khấu trừ thuế GTGT đầu vào (${formatVND(amount)} đ)`,
+        message: `Đối chiếu bảng kê hóa đơn mua vào – bán ra kỳ này, số thuế GTGT được khấu trừ là ${formatVND(amount)} đ. Em lập Chứng từ nghiệp vụ khác hạch toán bút toán khấu trừ thuế GTGT ngay nhé!`,
+        priority: 'BINH_THUONG',
+        category: 'NOP_THUE',
+        suggestedVoucherType: 'GENERAL',
+        amount,
+        hint: `Chứng từ NVK: Nợ TK 33311 / Có TK 1331 — ${formatVND(amount)} đ.`,
+        expectedEntries: [
+          { debitAccount: '33311', creditAccount: '1331', amount, note: 'Khấu trừ thuế GTGT đầu vào' },
+        ],
+      };
+    }
+
+    const cfg =
+      mode === 'VAT'
+        ? { label: 'thuế GTGT phải nộp vào NSNN', acc: '33311', amount: randMillions(15, 55, 5) }
+        : mode === 'CIT'
+          ? { label: 'thuế TNDN tạm nộp quý vào NSNN', acc: '3334', amount: randMillions(20, 70, 5) }
+          : { label: 'tiền BHXH tháng này cho cơ quan BHXH', acc: '3383', amount: randMillions(18, 42, 2) };
+
+    return {
+      ...SENDERS.chiefAcc,
+      title: `Chuyển khoản nộp ${cfg.label}`,
+      message: `Hôm nay là hạn nộp ${cfg.label} số tiền ${formatVND(cfg.amount)} đ để tránh bị tính tiền chậm nộp. Em chuyển khoản từ tài khoản ngân hàng và hạch toán Báo Nợ ngay nhé!`,
+      priority: 'KHAN_CAP',
+      category: 'NOP_THUE',
+      suggestedVoucherType: 'BANK_PAYMENT',
+      amount: cfg.amount,
+      hint: `Chi tiền gửi (BN): Nợ TK ${cfg.acc} / Có TK 1121 — ${formatVND(cfg.amount)} đ.`,
+      expectedEntries: [
+        { debitAccount: cfg.acc, creditAccount: '1121', amount: cfg.amount, note: `Nộp ${cfg.label}` },
+      ],
+    };
+  },
+
+  // 26. Chi trả cổ tức / lợi nhuận cho chủ sở hữu theo TT99 (TK 332) & Lãi tiền gửi (515)
+  CO_TUC_TT99_HOAC_LAI_NH: (ctx) => {
+    const isDividend = Math.random() > 0.35;
+    if (isDividend) {
+      const amount = randMillions(30, 120, 10);
+      return {
+        ...SENDERS.director,
+        title: `Chi trả cổ tức / lợi nhuận cho thành viên góp vốn (TT99 — TK 332)`,
+        message: `Theo Nghị quyết Hội đồng thành viên đã trích chia lợi nhuận trên TK 332 (tài khoản mới của Thông tư 99/2025/TT-BTC), em chuyển khoản chi trả đợt này số tiền ${formatVND(amount)} đ cho chủ sở hữu nhé!`,
+        priority: 'GAP',
+        category: 'NOP_THUE',
+        suggestedVoucherType: 'BANK_PAYMENT',
+        amount,
+        hint: `Chuẩn TT99/2025/TT-BTC: Chi tiền gửi (BN) — Nợ TK 332 (Phải trả cổ tức, lợi nhuận) / Có TK 1121 — ${formatVND(amount)} đ.`,
+        expectedEntries: [
+          { debitAccount: '332', creditAccount: '1121', amount, note: 'Chi trả cổ tức/lợi nhuận (TK 332 TT99)' },
+        ],
+      };
+    }
+
+    const { b1 } = getBanks(ctx);
+    const amount = randInt(8, 35) * 100_000;
+    return {
+      ...SENDERS.cashier,
+      title: `Ghi nhận lãi tiền gửi không kỳ hạn ${b1.bankName}`,
+      message: `Sao kê ${b1.bankName} vừa ghi Có tiền lãi tiền gửi không kỳ hạn tháng này số tiền ${formatVND(amount)} đ. Em lập chứng từ Thu tiền gửi hạch toán vào Doanh thu hoạt động tài chính (TK 515) nhé!`,
+      priority: 'BINH_THUONG',
+      category: 'THU_KH',
+      suggestedVoucherType: 'BANK_RECEIPT',
+      amount,
+      hint: `Thu tiền gửi (BC): Nợ TK 1121 / Có TK 515 — ${formatVND(amount)} đ.`,
+      expectedEntries: [
+        { debitAccount: '1121', creditAccount: '515', amount, note: 'Thu lãi tiền gửi ngân hàng' },
+      ],
+    };
+  },
+};
+
+export const URGENT_ARCHETYPE_KEYS = Object.keys(ARCHETYPES);
+
+/**
+ * Sinh ngẫu nhiên 1 công việc phát sinh thực chiến mới, tránh lặp lại các nhóm vừa xuất hiện gần đây.
+ */
+export function generateRandomUrgentTask(
+  ctx: GeneratorContext,
+  forcedArchetype?: string
+): UrgentTaskDefinition {
+  const recent = new Set(ctx.recentArchetypes ?? []);
+  const available = URGENT_ARCHETYPE_KEYS.filter((k) => !recent.has(k));
+  const pool = available.length > 0 ? available : URGENT_ARCHETYPE_KEYS;
+  const archetypeKey =
+    forcedArchetype && ARCHETYPES[forcedArchetype] ? forcedArchetype : pick(pool);
+
+  const built = ARCHETYPES[archetypeKey](ctx);
+  const workDate = getWorkDateForSimDay(ctx.dayNumber);
+  const code = `N${ctx.dayNumber}-V${String(ctx.stepOrder).padStart(2, '0')}`;
+
+  return {
+    id: generateId(`ut_d${ctx.dayNumber}_s${ctx.stepOrder}`),
+    code,
+    archetype: archetypeKey,
+    dayNumber: ctx.dayNumber,
+    stepOrder: ctx.stepOrder,
+    workDate,
+    virtualTime: ctx.virtualTime,
+    triggerMinute: ctx.triggerMinute,
+    ...built,
+  };
+}
+
+/**
+ * Danh sách dự phòng 10 tình huống mẫu (chỉ dùng cho tương thích ngược nếu cần).
+ */
+export const URGENT_TASKS: UrgentTaskDefinition[] = URGENT_ARCHETYPE_KEYS.slice(0, 10).map(
+  (key, idx) =>
+    generateRandomUrgentTask(
+      {
+        dayNumber: 1,
+        stepOrder: idx + 1,
+        virtualTime: `${String(8 + Math.floor(idx / 2)).padStart(2, '0')}:${idx % 2 === 0 ? '15' : '45'}`,
+        triggerMinute: idx * 3,
+        partners: [],
+        inventoryItems: [],
+        bankAccounts: [],
+      },
+      key
+    )
+);

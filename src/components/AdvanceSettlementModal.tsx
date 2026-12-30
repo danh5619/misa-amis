@@ -435,7 +435,7 @@ export const AdvanceSettlementModal: React.FC<AdvanceSettlementModalProps> = ({
             <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-[12.5px] text-amber-950">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-bold text-amber-900">
-                  🔔 Ngày {urgentTask.dayNumber} • Bước {urgentTask.stepOrder}/5 ({urgentTask.virtualTime}) •{' '}
+                  🔔 Ngày {urgentTask.dayNumber} • Việc #{urgentTask.stepOrder} ({urgentTask.virtualTime}) •{' '}
                   {urgentTask.code} — {urgentTask.sender} ({urgentTask.senderRole}):
                 </div>
                 <button

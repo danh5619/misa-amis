@@ -22,7 +22,11 @@ import {
   createSampleVouchers,
 } from '../data/sampleData';
 import { PRACTICE_EXERCISES } from '../data/practiceExercises';
-import { URGENT_TASKS } from '../data/urgentTasks';
+import {
+  generateRandomUrgentTask,
+  getWorkDateForSimDay,
+  URGENT_ARCHETYPE_KEYS,
+} from '../data/urgentTasks';
 import { getMonthEndISO, sanitizeCsvCell } from '../utils/format';
 import { validateBackupPayload } from '../db/database';
 import type { Voucher } from '../types/accounting';
@@ -303,29 +307,57 @@ describe('Thông tư 99/2025/TT-BTC Accounting Engine', () => {
     expect(() => validateBackupPayload({ company: { id: 'x', name: 'A' }, accounts: [] })).toThrow();
   });
 
-  it('validates all 25 daily scheduled tasks across 5 workdays (strict order & valid TT99 accounts)', () => {
+  it('generates unlimited random TT99 accounting tasks across all 26 archetypes with valid accounts and accurate grading', () => {
     const accCodes = new Set(accounts.map((a) => a.code));
-    expect(URGENT_TASKS.length).toBe(25);
+    expect(URGENT_ARCHETYPE_KEYS.length).toBeGreaterThanOrEqual(26);
 
-    for (let day = 1; day <= 5; day++) {
-      const dayTasks = URGENT_TASKS.filter((t) => t.dayNumber === day);
-      expect(dayTasks.length).toBe(5);
-      expect(dayTasks.map((t) => t.stepOrder)).toEqual([1, 2, 3, 4, 5]);
-      for (let i = 1; i < dayTasks.length; i++) {
-        expect(dayTasks[i].triggerMinute).toBeGreaterThan(dayTasks[i - 1].triggerMinute);
-      }
-    }
-
-    for (const t of URGENT_TASKS) {
+    // 1. Test every single archetype explicitly with real partners/inventory/banks
+    for (let idx = 0; idx < URGENT_ARCHETYPE_KEYS.length; idx++) {
+      const key = URGENT_ARCHETYPE_KEYS[idx];
+      const t = generateRandomUrgentTask(
+        {
+          dayNumber: (idx % 7) + 1,
+          stepOrder: idx + 1,
+          virtualTime: '10:15',
+          triggerMinute: 9,
+          partners,
+          inventoryItems: inventory,
+          bankAccounts: [],
+        },
+        key
+      );
       expect(t.code).toBeTruthy();
-      expect(t.workDate).toMatch(/^2026-02-0[2-6]$/);
-      expect(t.virtualTime).toMatch(/^\d{2}:\d{2}$/);
-      expect(t.message.length).toBeGreaterThan(10);
+      expect(t.workDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(t.message.length).toBeGreaterThan(20);
+      expect(t.amount).toBeGreaterThan(0);
+      expect(t.expectedEntries.length).toBeGreaterThan(0);
       for (const exp of t.expectedEntries) {
         expect(accCodes.has(exp.debitAccount)).toBe(true);
         expect(accCodes.has(exp.creditAccount)).toBe(true);
         expect(exp.amount).toBeGreaterThan(0);
       }
+      const grade = gradePracticeSubmission(
+        {
+          id: t.id,
+          code: t.code,
+          title: t.title,
+          module: t.category,
+          difficulty: 'TRUNG_BINH',
+          scenario: t.message,
+          hint: t.hint,
+          legalBasis: 'TT99/2025/TT-BTC',
+          explanation: t.hint,
+          expectedEntries: t.expectedEntries,
+          suggestedVoucherType: t.suggestedVoucherType,
+        },
+        t.expectedEntries
+      );
+      expect(grade.passed).toBe(true);
     }
+
+    // 2. Verify weekend skipping for unlimited days (Day 1 = Mon 2026-02-02, Day 6 = Mon 2026-02-09)
+    expect(getWorkDateForSimDay(1)).toBe('2026-02-02');
+    expect(getWorkDateForSimDay(5)).toBe('2026-02-06');
+    expect(getWorkDateForSimDay(6)).toBe('2026-02-09');
   });
 });
