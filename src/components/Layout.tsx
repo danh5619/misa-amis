@@ -28,7 +28,11 @@ import {
 import type { ModuleKey, VoucherType } from '../types/accounting';
 import { useAccounting } from '../context/AccountingContext';
 import { PRACTICE_EXERCISES } from '../data/practiceExercises';
-import { todayISO } from '../utils/format';
+import {
+  formatCountdownMMSS,
+  formatVirtualOfficeTime,
+  todayISO,
+} from '../utils/format';
 
 interface LayoutProps {
   activeModule: ModuleKey;
@@ -66,6 +70,10 @@ export const Layout: React.FC<LayoutProps> = ({
     company,
     exerciseAttempts,
     urgentTaskStates,
+    simDay,
+    simElapsedSec,
+    simDayDurationMin,
+    simRunning,
     toasts,
     dismissToast,
     exportJSON,
@@ -77,6 +85,8 @@ export const Layout: React.FC<LayoutProps> = ({
 
   const completedCount = exerciseAttempts.filter((a) => a.completed).length;
   const pendingUrgentCount = urgentTaskStates.filter((s) => s.status === 'PENDING').length;
+  const virtualClock = formatVirtualOfficeTime(simElapsedSec, simDayDurationMin);
+  const remainingDaySec = Math.max(0, Math.max(60, simDayDurationMin * 60) - simElapsedSec);
 
   const handleQuickExport = async () => {
     try {
@@ -228,22 +238,29 @@ export const Layout: React.FC<LayoutProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Urgent Tasks Bell Button */}
+            {/* Live Workday Clock & Daily Task Schedule Button */}
             <button
               onClick={onOpenUrgentDrawer}
-              className={`relative flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12.5px] font-semibold transition ${
+              className={`relative flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-semibold transition ${
                 pendingUrgentCount > 0
-                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                  : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+                  ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                  : 'border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/70'
               }`}
-              title="Hộp thư Việc phát sinh đột xuất (mô phỏng thực tế)"
+              title={`Lịch công việc kế toán theo ngày (1 ngày = ${simDayDurationMin} phút) — Bấm để xem thứ tự Bước 1 → Bước 5`}
             >
               <BellRing
-                className={`h-4 w-4 ${
-                  pendingUrgentCount > 0 ? 'animate-pulse text-amber-600' : 'text-gray-500'
+                className={`h-4 w-4 shrink-0 ${
+                  pendingUrgentCount > 0 ? 'animate-pulse text-amber-600' : 'text-[#2ca01c]'
                 }`}
               />
-              <span className="hidden sm:inline">Việc gấp</span>
+              <span className="hidden items-center gap-1.5 sm:inline-flex">
+                <span>Ngày {simDay}</span>
+                <span className="text-gray-300">•</span>
+                <span className="font-mono text-[#0075c0]">{virtualClock}</span>
+                <span className="hidden rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10.5px] text-gray-600 ring-1 ring-gray-200 md:inline">
+                  {simRunning ? `còn ${formatCountdownMMSS(remainingDaySec)}` : 'tạm dừng'}
+                </span>
+              </span>
               {pendingUrgentCount > 0 && (
                 <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1.5 text-[10.5px] font-bold text-white">
                   {pendingUrgentCount}

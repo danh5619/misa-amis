@@ -61,8 +61,12 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
         vouchers.map((v) => v.voucherNo)
       )
   );
-  const [date, setDate] = useState<string>(initialVoucher?.date ?? todayISO());
-  const [postedDate, setPostedDate] = useState<string>(initialVoucher?.postedDate ?? todayISO());
+  const [date, setDate] = useState<string>(
+    initialVoucher?.date ?? urgentTask?.workDate ?? todayISO()
+  );
+  const [postedDate, setPostedDate] = useState<string>(
+    initialVoucher?.postedDate ?? urgentTask?.workDate ?? todayISO()
+  );
   const [partnerId, setPartnerId] = useState<string>(
     initialVoucher?.partnerId ?? urgentTask?.partnerId ?? ''
   );
@@ -121,7 +125,10 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
     initialVoucher?.invoice?.invoiceSeries ?? defaultSeries
   );
   const [invoiceDate, setInvoiceDate] = useState<string>(
-    initialVoucher?.invoice?.invoiceDate ?? initialVoucher?.date ?? todayISO()
+    initialVoucher?.invoice?.invoiceDate ??
+      initialVoucher?.date ??
+      urgentTask?.workDate ??
+      todayISO()
   );
   const [invoiceVatRate, setInvoiceVatRate] = useState<number>(
     initialVoucher?.invoice?.vatRate ?? 10
@@ -661,7 +668,8 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 font-bold text-amber-900">
                   <BellRing className="h-4 w-4 text-amber-600" />
-                  Đang xử lý việc phát sinh gấp {urgentTask.code} — từ {urgentTask.sender} ({urgentTask.senderRole}):
+                  Ngày {urgentTask.dayNumber} • Bước {urgentTask.stepOrder}/5 ({urgentTask.virtualTime}) •{' '}
+                  {urgentTask.code} — {urgentTask.sender} ({urgentTask.senderRole}):
                 </div>
                 <button
                   type="button"

@@ -18,7 +18,7 @@ import {
   ensureDatabaseInitialized,
   seedSampleDatabase,
 } from '../data/sampleData';
-import { URGENT_TASKS } from '../data/urgentTasks';
+import { SIM_DAY_META, TOTAL_SIM_DAYS, URGENT_TASKS } from '../data/urgentTasks';
 import {
   buildPayrollRow,
   generateClosingLines,
@@ -46,17 +46,22 @@ interface AccountingContextValue {
   exerciseAttempts: ExerciseAttempt[];
   urgentTaskStates: UrgentTaskState[];
   activePopupTaskId: string | null;
+  simDay: number;
+  simElapsedSec: number;
+  simDayDurationMin: number;
+  simRunning: boolean;
   toasts: ToastMessage[];
   notify: (text: string, type?: ToastMessage['type']) => void;
   dismissToast: (id: string) => void;
   reloadAll: () => Promise<void>;
 
-  triggerNextUrgentTask: (forceManual?: boolean) => Promise<UrgentTaskState | null>;
+  triggerNextScheduledTask: () => Promise<UrgentTaskState | null>;
+  advanceToNextDay: () => Promise<void>;
   dismissUrgentPopup: () => void;
   dismissUrgentTask: (taskId: string) => Promise<void>;
   completeUrgentTaskWithVoucher: (taskId: string, voucher: Voucher) => Promise<void>;
   resetUrgentTasks: () => Promise<void>;
-  setUrgentSimConfig: (enabled: boolean, intervalSec?: number) => Promise<void>;
+  setUrgentSimConfig: (enabled: boolean, dayDurationMin?: number) => Promise<void>;
 
   updateCompany: (company: CompanyInfo) => Promise<void>;
   saveAccount: (account: Account, isCreate?: boolean) => Promise<boolean>;
@@ -106,6 +111,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [exerciseAttempts, setExerciseAttempts] = useState<ExerciseAttempt[]>([]);
   const [urgentTaskStates, setUrgentTaskStates] = useState<UrgentTaskState[]>([]);
   const [activePopupTaskId, setActivePopupTaskId] = useState<string | null>(null);
+  const [simDay, setSimDay] = useState<number>(1);
+  const [simElapsedSec, setSimElapsedSec] = useState<number>(0);
+  const [simDayDurationMin, setSimDayDurationMin] = useState<number>(30);
+  const [simRunning, setSimRunning] = useState<boolean>(true);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const notify = useCallback((text: string, type: ToastMessage['type'] = 'success') => {
@@ -137,7 +146,18 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         db.urgentTaskStates.toArray(),
       ]);
 
-      setCompany(co[0] ?? null);
+      const loadedCo = co[0] ?? null;
+      setCompany(loadedCo);
+      setSimDay(loadedCo?.simDay && loadedCo.simDay >= 1 ? loadedCo.simDay : 1);
+      setSimElapsedSec(
+        loadedCo?.simElapsedSec && loadedCo.simElapsedSec >= 0 ? loadedCo.simElapsedSec : 0
+      );
+      setSimDayDurationMin(
+        loadedCo?.simDayDurationMin && loadedCo.simDayDurationMin >= 5
+          ? loadedCo.simDayDurationMin
+          : 30
+      );
+      setSimRunning(loadedCo?.urgentSimEnabled ?? true);
       setAccounts(accs);
       setPartners(pts);
       setBankAccounts(bas);
@@ -152,8 +172,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setFixedAssets(fas);
       setPayrollSheets(prs);
       setExerciseAttempts(atts);
+      // Keep only task states that match current URGENT_TASKS catalog
+      const validTaskIds = new Set(URGENT_TASKS.map((t) => t.id));
       setUrgentTaskStates(
-        uts.sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt))
+        uts
+          .filter((u) => validTaskIds.has(u.taskId))
+          .sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt))
       );
     } catch (err) {
       const msg =
@@ -796,39 +820,85 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setExerciseAttempts(await db.exerciseAttempts.toArray());
   };
 
-  const triggerNextUrgentTask = useCallback(
-    async (forceManual = false): Promise<UrgentTaskState | null> => {
-      const existing = await db.urgentTaskStates.toArray();
-      const pendingCount = existing.filter((s) => s.status === 'PENDING').length;
-      if (!forceManual && pendingCount >= 3) {
-        return null;
-      }
-
-      const usedIds = new Set(existing.map((s) => s.taskId));
-      const remaining = URGENT_TASKS.filter((t) => !usedIds.has(t.id));
-      if (remaining.length === 0) {
-        if (forceManual) {
-          notify('Bạn đã nhận hết 16 tình huống việc gấp! Bấm "Làm mới bộ việc gấp" trong Hộp thư để luyện lại.', 'info');
-        }
-        return null;
-      }
-
-      // Pick randomly among remaining tasks for realistic surprise workflow
-      const picked = remaining[Math.floor(Math.random() * remaining.length)];
-      const nextState: UrgentTaskState = {
-        taskId: picked.id,
-        status: 'PENDING',
-        triggeredAt: new Date().toISOString(),
+  const persistClockState = useCallback(
+    async (nextDay: number, nextElapsedSec: number, nextEnabled?: boolean, nextDurationMin?: number) => {
+      const currentCo = (await db.company.toArray())[0];
+      if (!currentCo) return;
+      const updated: CompanyInfo = {
+        ...currentCo,
+        simDay: nextDay,
+        simElapsedSec: nextElapsedSec,
+        urgentSimEnabled: nextEnabled ?? currentCo.urgentSimEnabled ?? true,
+        simDayDurationMin: nextDurationMin ?? currentCo.simDayDurationMin ?? 30,
       };
-
-      await db.urgentTaskStates.put(nextState);
-      const updated = await db.urgentTaskStates.toArray();
-      setUrgentTaskStates(updated.sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt)));
-      setActivePopupTaskId(picked.id);
-      return nextState;
+      await db.company.put(updated);
+      setCompany(updated);
     },
-    [notify]
+    []
   );
+
+  const unlockTaskById = useCallback(async (taskId: string, showPopup = true): Promise<UrgentTaskState | null> => {
+    const existing = await db.urgentTaskStates.get(taskId);
+    if (existing) return existing;
+    const nextState: UrgentTaskState = {
+      taskId,
+      status: 'PENDING',
+      triggeredAt: new Date().toISOString(),
+    };
+    await db.urgentTaskStates.put(nextState);
+    const validIds = new Set(URGENT_TASKS.map((t) => t.id));
+    const all = (await db.urgentTaskStates.toArray()).filter((u) => validIds.has(u.taskId));
+    setUrgentTaskStates(all.sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt)));
+    if (showPopup) {
+      setActivePopupTaskId(taskId);
+    }
+    return nextState;
+  }, []);
+
+  const advanceToNextDay = useCallback(async () => {
+    if (simDay >= TOTAL_SIM_DAYS) {
+      notify(
+        `Bạn đã đi đến hết Ngày ${TOTAL_SIM_DAYS}. Bấm "Làm mới 5 ngày" trong Lịch việc để thực hành lại từ Ngày 1!`,
+        'info'
+      );
+      return;
+    }
+    const nextDay = simDay + 1;
+    setSimDay(nextDay);
+    setSimElapsedSec(0);
+    await persistClockState(nextDay, 0);
+    const firstStep = URGENT_TASKS.find((t) => t.dayNumber === nextDay && t.stepOrder === 1);
+    if (firstStep) {
+      await unlockTaskById(firstStep.id, true);
+    }
+    const meta = SIM_DAY_META[nextDay];
+    notify(`☀️ Chuyển sang ${meta?.title ?? `Ngày ${nextDay}`}! Đã phát sinh Bước 1 đầu ngày.`, 'info');
+  }, [simDay, persistClockState, unlockTaskById, notify]);
+
+  const triggerNextScheduledTask = useCallback(async (): Promise<UrgentTaskState | null> => {
+    const dayTasks = URGENT_TASKS.filter((t) => t.dayNumber === simDay).sort(
+      (a, b) => a.stepOrder - b.stepOrder
+    );
+    const existingIds = new Set((await db.urgentTaskStates.toArray()).map((s) => s.taskId));
+    const nextLocked = dayTasks.find((t) => !existingIds.has(t.id));
+
+    if (nextLocked) {
+      const targetSec = Math.round((nextLocked.triggerMinute / 30) * simDayDurationMin * 60);
+      const nextSec = Math.max(simElapsedSec, targetSec);
+      setSimElapsedSec(nextSec);
+      await persistClockState(simDay, nextSec);
+      return unlockTaskById(nextLocked.id, true);
+    }
+
+    // All 5 tasks of current day are already unlocked -> advance to next day
+    if (simDay < TOTAL_SIM_DAYS) {
+      await advanceToNextDay();
+      return null;
+    }
+
+    notify('Đã mở toàn bộ 25 công việc trong chu trình 5 ngày! Bấm "Làm mới 5 ngày" để chạy lại.', 'info');
+    return null;
+  }, [simDay, simElapsedSec, simDayDurationMin, persistClockState, unlockTaskById, advanceToNextDay, notify]);
 
   const dismissUrgentPopup = useCallback(() => {
     setActivePopupTaskId(null);
@@ -838,10 +908,11 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const existing = await db.urgentTaskStates.get(taskId);
     if (!existing) return;
     await db.urgentTaskStates.put({ ...existing, status: 'DISMISSED' });
-    const updated = await db.urgentTaskStates.toArray();
+    const validIds = new Set(URGENT_TASKS.map((t) => t.id));
+    const updated = (await db.urgentTaskStates.toArray()).filter((u) => validIds.has(u.taskId));
     setUrgentTaskStates(updated.sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt)));
     setActivePopupTaskId((prev) => (prev === taskId ? null : prev));
-    notify('Đã bỏ qua thông báo việc gấp.', 'info');
+    notify('Đã bỏ qua công việc này.', 'info');
   };
 
   const completeUrgentTaskWithVoucher = async (taskId: string, voucher: Voucher) => {
@@ -898,15 +969,19 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
 
     await db.urgentTaskStates.put(next);
-    const updated = await db.urgentTaskStates.toArray();
+    const validIds = new Set(URGENT_TASKS.map((t) => t.id));
+    const updated = (await db.urgentTaskStates.toArray()).filter((u) => validIds.has(u.taskId));
     setUrgentTaskStates(updated.sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt)));
     setActivePopupTaskId((prev) => (prev === taskId ? null : prev));
 
     if (passedCheck) {
-      notify(`🎉 Chuẩn nghiệp vụ! Đã hoàn thành việc gấp ${def.code} (${voucher.voucherNo}).`, 'success');
+      notify(
+        `🎉 Chuẩn nghiệp vụ! Đã hoàn thành ${def.code} (Ngày ${def.dayNumber} — Bước ${def.stepOrder}) với ${voucher.voucherNo}.`,
+        'success'
+      );
     } else {
       notify(
-        `⚠️ Đã lưu ${voucher.voucherNo} nhưng định khoản cho ${def.code} mới đạt ${score}/100đ — mở Hộp thư Việc gấp để xem góp ý & sửa lại!`,
+        `⚠️ Đã lưu ${voucher.voucherNo} nhưng ${def.code} mới đạt ${score}/100đ — mở Lịch việc hôm nay để xem góp ý & sửa lại!`,
         'info'
       );
     }
@@ -916,41 +991,84 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     await db.urgentTaskStates.clear();
     setUrgentTaskStates([]);
     setActivePopupTaskId(null);
-    notify('Đã làm mới toàn bộ 16 tình huống việc phát sinh gấp.', 'info');
+    setSimDay(1);
+    setSimElapsedSec(0);
+    await persistClockState(1, 0, true, simDayDurationMin);
+    const first = URGENT_TASKS.find((t) => t.dayNumber === 1 && t.stepOrder === 1);
+    if (first) {
+      await unlockTaskById(first.id, true);
+    }
+    notify('Đã khởi động lại chu trình 5 ngày làm việc kế toán (30 phút/ngày) từ Ngày 1!', 'info');
   };
 
-  const setUrgentSimConfig = async (enabled: boolean, intervalSec?: number) => {
-    if (!company) return;
-    const updatedCompany: CompanyInfo = {
-      ...company,
-      urgentSimEnabled: enabled,
-      urgentIntervalSec: intervalSec ?? company.urgentIntervalSec ?? 90,
-    };
-    await db.company.put(updatedCompany);
-    setCompany(updatedCompany);
+  const setUrgentSimConfig = async (enabled: boolean, dayDurationMin?: number) => {
+    const nextDur = dayDurationMin ?? simDayDurationMin;
+    setSimRunning(enabled);
+    setSimDayDurationMin(nextDur);
+    await persistClockState(simDay, simElapsedSec, enabled, nextDur);
     notify(
       enabled
-        ? `Đã bật tự động phát sinh việc gấp (mỗi ${updatedCompany.urgentIntervalSec} giây).`
-        : 'Đã tạm tắt tự động phát sinh việc gấp (vẫn có thể bấm phát sinh thủ công).',
+        ? `Đồng hồ ngày làm việc đang chạy (${nextDur} phút = 1 ngày kế toán).`
+        : 'Đã tạm dừng đồng hồ ngày làm việc (vẫn có thể bấm Gọi việc tiếp theo thủ công).',
       'info'
     );
   };
 
-  // Automatic urgent task simulation timer while user is practicing
+  // 1-second Virtual Workday Clock (default 30 real minutes = 1 accounting day)
+  useEffect(() => {
+    if (loading || !company || !simRunning) return;
+    const totalDaySec = Math.max(60, simDayDurationMin * 60);
+
+    const interval = window.setInterval(() => {
+      setSimElapsedSec((prev) => {
+        const next = prev + 1;
+        if (next >= totalDaySec) {
+          if (simDay < TOTAL_SIM_DAYS) {
+            const nextDay = simDay + 1;
+            setSimDay(nextDay);
+            void persistClockState(nextDay, 0);
+            const firstStep = URGENT_TASKS.find((t) => t.dayNumber === nextDay && t.stepOrder === 1);
+            if (firstStep) void unlockTaskById(firstStep.id, true);
+            const meta = SIM_DAY_META[nextDay];
+            notify(`☀️ Hết 30 phút — Bắt đầu ${meta?.title ?? `Ngày ${nextDay}`}!`, 'info');
+            return 0;
+          } else {
+            setSimRunning(false);
+            void persistClockState(simDay, totalDaySec, false);
+            notify('🎉 Đã hết thời gian Ngày 5! Bạn đã hoàn tất 1 tuần làm việc kế toán.', 'success');
+            return totalDaySec;
+          }
+        }
+        if (next % 15 === 0) {
+          void persistClockState(simDay, next);
+        }
+        return next;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(interval);
+  }, [loading, company, simRunning, simDay, simDayDurationMin, persistClockState, unlockTaskById, notify]);
+
+  // Automatically unlock scheduled tasks in chronological order as clock reaches each step's triggerMinute
   useEffect(() => {
     if (loading || !company) return;
-    const enabled = company.urgentSimEnabled ?? true;
-    const intervalSec = company.urgentIntervalSec ?? 90;
-    if (!enabled || intervalSec <= 0) return;
+    const totalDaySec = Math.max(60, simDayDurationMin * 60);
+    const dayTasks = URGENT_TASKS.filter((t) => t.dayNumber === simDay).sort(
+      (a, b) => a.stepOrder - b.stepOrder
+    );
+    const existingSet = new Set(urgentTaskStates.map((s) => s.taskId));
 
-    // First task pops up after 25s if user has no tasks yet; subsequent tasks follow intervalSec
-    const delayMs = urgentTaskStates.length === 0 ? 25_000 : intervalSec * 1000;
-    const timer = window.setTimeout(() => {
-      void triggerNextUrgentTask(false);
-    }, delayMs);
-
-    return () => window.clearTimeout(timer);
-  }, [loading, company, urgentTaskStates.length, triggerNextUrgentTask]);
+    for (const task of dayTasks) {
+      if (existingSet.has(task.id)) continue;
+      const triggerSec = Math.round((task.triggerMinute / 30) * totalDaySec);
+      // Unlock Step 1 after 5s of opening Day 1 (so user sees the live popup smoothly!), others at exact triggerSec
+      const effectiveTriggerSec = task.dayNumber === 1 && task.stepOrder === 1 ? 5 : triggerSec;
+      if (simElapsedSec >= effectiveTriggerSec) {
+        void unlockTaskById(task.id, true);
+        break; // Unlock one at a time cleanly in strict order
+      }
+    }
+  }, [loading, company, simDay, simElapsedSec, simDayDurationMin, urgentTaskStates, unlockTaskById]);
 
   const resetToSample = async () => {
     try {
@@ -996,11 +1114,16 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         exerciseAttempts,
         urgentTaskStates,
         activePopupTaskId,
+        simDay,
+        simElapsedSec,
+        simDayDurationMin,
+        simRunning,
         toasts,
         notify,
         dismissToast,
         reloadAll,
-        triggerNextUrgentTask,
+        triggerNextScheduledTask,
+        advanceToNextDay,
         dismissUrgentPopup,
         dismissUrgentTask,
         completeUrgentTaskWithVoucher,

@@ -303,11 +303,23 @@ describe('Thông tư 99/2025/TT-BTC Accounting Engine', () => {
     expect(() => validateBackupPayload({ company: { id: 'x', name: 'A' }, accounts: [] })).toThrow();
   });
 
-  it('validates all 16 urgent tasks have valid TT99 accounts and grade accurately', () => {
+  it('validates all 25 daily scheduled tasks across 5 workdays (strict order & valid TT99 accounts)', () => {
     const accCodes = new Set(accounts.map((a) => a.code));
-    expect(URGENT_TASKS.length).toBe(16);
+    expect(URGENT_TASKS.length).toBe(25);
+
+    for (let day = 1; day <= 5; day++) {
+      const dayTasks = URGENT_TASKS.filter((t) => t.dayNumber === day);
+      expect(dayTasks.length).toBe(5);
+      expect(dayTasks.map((t) => t.stepOrder)).toEqual([1, 2, 3, 4, 5]);
+      for (let i = 1; i < dayTasks.length; i++) {
+        expect(dayTasks[i].triggerMinute).toBeGreaterThan(dayTasks[i - 1].triggerMinute);
+      }
+    }
+
     for (const t of URGENT_TASKS) {
       expect(t.code).toBeTruthy();
+      expect(t.workDate).toMatch(/^2026-02-0[2-6]$/);
+      expect(t.virtualTime).toMatch(/^\d{2}:\d{2}$/);
       expect(t.message.length).toBeGreaterThan(10);
       for (const exp of t.expectedEntries) {
         expect(accCodes.has(exp.debitAccount)).toBe(true);

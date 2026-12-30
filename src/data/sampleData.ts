@@ -27,7 +27,9 @@ export function createSampleCompany(): CompanyInfo {
     vatMethod: 'KHAU_TRU',
     currency: 'VND',
     urgentSimEnabled: true,
-    urgentIntervalSec: 90,
+    simDay: 1,
+    simElapsedSec: 0,
+    simDayDurationMin: 30,
   };
 }
 
@@ -1761,7 +1763,9 @@ export async function createBlankDatabase(companyName = 'CÔNG TY TNHH THỰC H�
     vatMethod: 'KHAU_TRU',
     currency: 'VND',
     urgentSimEnabled: true,
-    urgentIntervalSec: 90,
+    simDay: 1,
+    simElapsedSec: 0,
+    simDayDurationMin: 30,
   };
   const accounts = createTT99Accounts();
 

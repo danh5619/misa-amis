@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   FileCheck2,
   ArrowRight,
+  Lightbulb,
 } from 'lucide-react';
 import { useAccounting } from '../context/AccountingContext';
 import {
@@ -108,9 +109,12 @@ export const AdvanceSettlementModal: React.FC<AdvanceSettlementModalProps> = ({
       vouchers.map((v) => v.voucherNo)
     )
   );
-  const [date, setDate] = useState<string>(todayISO());
-  const [postedDate, setPostedDate] = useState<string>(todayISO());
-  const [description, setDescription] = useState<string>('');
+  const [date, setDate] = useState<string>(urgentTask?.workDate ?? todayISO());
+  const [postedDate, setPostedDate] = useState<string>(urgentTask?.workDate ?? todayISO());
+  const [description, setDescription] = useState<string>(
+    urgentTask ? `[${urgentTask.code}] ${urgentTask.title}` : ''
+  );
+  const [showUrgentHint, setShowUrgentHint] = useState<boolean>(false);
   const [includeCashSettlement, setIncludeCashSettlement] = useState<boolean>(true);
   const [settlementCashAcc, setSettlementCashAcc] = useState<'1111' | '1121'>('1111');
 
@@ -127,7 +131,7 @@ export const AdvanceSettlementModal: React.FC<AdvanceSettlementModalProps> = ({
       kind: 'VAT_INVOICE',
       docSeries: defaultSeries,
       docNo: '',
-      docDate: todayISO(),
+      docDate: urgentTask?.workDate ?? todayISO(),
       vendorName: 'Vietnam Airlines / Khách sạn Mường Thanh',
       vendorTaxCode: '',
       expenseAccount: '6417',
@@ -429,10 +433,26 @@ export const AdvanceSettlementModal: React.FC<AdvanceSettlementModalProps> = ({
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
           {urgentTask && (
             <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-[12.5px] text-amber-950">
-              <div className="font-bold text-amber-900">
-                🔔 Đang xử lý việc gấp {urgentTask.code} — {urgentTask.sender} ({urgentTask.senderRole}):
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-amber-900">
+                  🔔 Ngày {urgentTask.dayNumber} • Bước {urgentTask.stepOrder}/5 ({urgentTask.virtualTime}) •{' '}
+                  {urgentTask.code} — {urgentTask.sender} ({urgentTask.senderRole}):
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowUrgentHint((s) => !s)}
+                  className="inline-flex items-center gap-1 rounded border border-amber-300 bg-white px-2.5 py-0.5 text-[11.5px] font-semibold text-amber-800 hover:bg-amber-100"
+                >
+                  <Lightbulb className="h-3.5 w-3.5" />
+                  {showUrgentHint ? 'Ẩn gợi ý' : 'Xem gợi ý định khoản'}
+                </button>
               </div>
-              <p className="mt-0.5 text-gray-800">“{urgentTask.message}”</p>
+              <p className="mt-1 text-gray-800">“{urgentTask.message}”</p>
+              {showUrgentHint && (
+                <div className="mt-1.5 rounded bg-white/90 px-2.5 py-1.5 text-[12px] text-amber-900">
+                  <strong>💡 Gợi ý:</strong> {urgentTask.hint}
+                </div>
+              )}
             </div>
           )}
           {/* Row 1: Period Mode Selector */}

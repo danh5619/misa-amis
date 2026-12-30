@@ -98,3 +98,23 @@ export function todayISO(): string {
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
+
+export function formatCountdownMMSS(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(Number.isFinite(totalSeconds) ? totalSeconds : 0));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+/**
+ * Quy đổi thời gian đã trôi trong ngày giả lập (mặc định 30 phút = 1 ngày làm việc)
+ * sang đồng hồ giờ hành chính Việt Nam (08:00 → 17:30 = 570 phút hành chính).
+ */
+export function formatVirtualOfficeTime(elapsedSec: number, dayDurationMin: number): string {
+  const totalDaySec = Math.max(60, dayDurationMin * 60);
+  const ratio = Math.min(1, Math.max(0, elapsedSec / totalDaySec));
+  const officeMinutes = Math.round(8 * 60 + ratio * (9.5 * 60)); // 08:00 -> 17:30
+  const hh = Math.floor(officeMinutes / 60);
+  const mm = officeMinutes % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
