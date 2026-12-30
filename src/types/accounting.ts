@@ -16,6 +16,8 @@ export interface CompanyInfo {
   vatMethod: VatMethod;
   currency: string;
   lockedUntil?: string; // YYYY-MM-DD (khóa sổ kỳ kế toán)
+  urgentSimEnabled?: boolean; // Bật/tắt chế độ phát sinh việc gấp tự động
+  urgentIntervalSec?: number; // Chu kỳ phát sinh (giây)
 }
 
 export type AccountCategory =
@@ -275,6 +277,48 @@ export interface ExerciseAttempt {
   userEntries: { debitAccount: string; creditAccount: string; amount: number }[];
 }
 
+export type UrgentTaskPriority = 'KHAN_CAP' | 'GAP' | 'BINH_THUONG';
+
+export type UrgentTaskCategory =
+  | 'TAM_UNG'
+  | 'RUT_TIEN'
+  | 'NOP_TIEN'
+  | 'CHI_NCC'
+  | 'THU_KH'
+  | 'CHI_PHI'
+  | 'QUYET_TOAN'
+  | 'BAN_HANG'
+  | 'NOP_THUE';
+
+export interface UrgentTaskDefinition {
+  id: string;
+  code: string;
+  sender: string;
+  senderRole: string;
+  title: string;
+  message: string;
+  priority: UrgentTaskPriority;
+  category: UrgentTaskCategory;
+  suggestedVoucherType: VoucherType;
+  partnerId?: string;
+  amount: number;
+  hint: string;
+  expectedEntries: ExpectedEntry[];
+  requiresAdvanceSettlementModal?: boolean;
+}
+
+export interface UrgentTaskState {
+  taskId: string;
+  status: 'PENDING' | 'COMPLETED' | 'DISMISSED';
+  triggeredAt: string;
+  completedAt?: string;
+  voucherId?: string;
+  voucherNo?: string;
+  score?: number;
+  passedCheck?: boolean;
+  feedback?: string;
+}
+
 export interface FullBackupPayload {
   version: string;
   exportedAt: string;
@@ -288,6 +332,7 @@ export interface FullBackupPayload {
   fixedAssets: FixedAsset[];
   payrollSheets: PayrollSheet[];
   exerciseAttempts: ExerciseAttempt[];
+  urgentTaskStates?: UrgentTaskState[];
 }
 
 export type ModuleKey =

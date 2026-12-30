@@ -9,6 +9,7 @@ import type {
   InventoryItem,
   Partner,
   PayrollSheet,
+  UrgentTaskState,
   Voucher,
 } from '../types/accounting';
 
@@ -22,6 +23,7 @@ export class MisaLocalDB extends Dexie {
   fixedAssets!: Table<FixedAsset, string>;
   payrollSheets!: Table<PayrollSheet, string>;
   exerciseAttempts!: Table<ExerciseAttempt, string>;
+  urgentTaskStates!: Table<UrgentTaskState, string>;
 
   constructor() {
     super('MisaAmisLocalTT99DB');
@@ -35,6 +37,18 @@ export class MisaLocalDB extends Dexie {
       fixedAssets: 'id, code, kind, status',
       payrollSheets: 'id, month, posted',
       exerciseAttempts: 'exerciseId, completed',
+    });
+    this.version(2).stores({
+      company: 'id',
+      accounts: 'code, category, parentCode',
+      partners: 'id, code, type',
+      bankAccounts: 'id, accountNumber',
+      inventoryItems: 'id, code, category',
+      vouchers: 'id, voucherNo, voucherType, date, postedDate, status',
+      fixedAssets: 'id, code, kind, status',
+      payrollSheets: 'id, month, posted',
+      exerciseAttempts: 'exerciseId, completed',
+      urgentTaskStates: 'taskId, status',
     });
   }
 }
@@ -139,6 +153,8 @@ export function validateBackupPayload(raw: unknown): FullBackupPayload {
     }
   }
 
+  const urgentTaskStates = ensureArray<UrgentTaskState>(p.urgentTaskStates, 'urgentTaskStates');
+
   return {
     version: typeof p.version === 'string' ? p.version : '1.0.0',
     exportedAt: typeof p.exportedAt === 'string' ? p.exportedAt : new Date().toISOString(),
@@ -159,6 +175,7 @@ export function validateBackupPayload(raw: unknown): FullBackupPayload {
     fixedAssets,
     payrollSheets,
     exerciseAttempts,
+    urgentTaskStates,
   };
 }
 
@@ -173,6 +190,7 @@ export async function exportFullBackup(): Promise<FullBackupPayload> {
     fixedAssets,
     payrollSheets,
     exerciseAttempts,
+    urgentTaskStates,
   ] = await Promise.all([
     db.company.toArray(),
     db.accounts.toArray(),
@@ -183,6 +201,7 @@ export async function exportFullBackup(): Promise<FullBackupPayload> {
     db.fixedAssets.toArray(),
     db.payrollSheets.toArray(),
     db.exerciseAttempts.toArray(),
+    db.urgentTaskStates.toArray(),
   ]);
 
   if (!companies[0]) {
@@ -190,7 +209,7 @@ export async function exportFullBackup(): Promise<FullBackupPayload> {
   }
 
   return {
-    version: '1.1.0',
+    version: '1.2.0',
     exportedAt: new Date().toISOString(),
     standard: 'TT99/2025/TT-BTC',
     company: companies[0],
@@ -202,6 +221,7 @@ export async function exportFullBackup(): Promise<FullBackupPayload> {
     fixedAssets,
     payrollSheets,
     exerciseAttempts,
+    urgentTaskStates,
   };
 }
 
@@ -220,6 +240,7 @@ export async function importFullBackup(rawPayload: unknown): Promise<void> {
       db.fixedAssets,
       db.payrollSheets,
       db.exerciseAttempts,
+      db.urgentTaskStates,
     ],
     async () => {
       await Promise.all([
@@ -232,6 +253,7 @@ export async function importFullBackup(rawPayload: unknown): Promise<void> {
         db.fixedAssets.clear(),
         db.payrollSheets.clear(),
         db.exerciseAttempts.clear(),
+        db.urgentTaskStates.clear(),
       ]);
 
       await db.company.put(payload.company);
@@ -243,6 +265,7 @@ export async function importFullBackup(rawPayload: unknown): Promise<void> {
       if (payload.fixedAssets.length) await db.fixedAssets.bulkPut(payload.fixedAssets);
       if (payload.payrollSheets.length) await db.payrollSheets.bulkPut(payload.payrollSheets);
       if (payload.exerciseAttempts.length) await db.exerciseAttempts.bulkPut(payload.exerciseAttempts);
+      if (payload.urgentTaskStates?.length) await db.urgentTaskStates.bulkPut(payload.urgentTaskStates);
     }
   );
 }

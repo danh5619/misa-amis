@@ -26,11 +26,14 @@ import type {
   DocumentKind,
   JournalLine,
   SettlementPeriodMode,
+  UrgentTaskDefinition,
   Voucher,
 } from '../types/accounting';
 
 interface AdvanceSettlementModalProps {
   initialEmployeeId?: string;
+  urgentTask?: UrgentTaskDefinition | null;
+  onSavedVoucher?: (v: Voucher) => void;
   onClose: () => void;
 }
 
@@ -76,6 +79,8 @@ const PERIOD_MODES: {
 
 export const AdvanceSettlementModal: React.FC<AdvanceSettlementModalProps> = ({
   initialEmployeeId,
+  urgentTask,
+  onSavedVoucher,
   onClose,
 }) => {
   const { company, partners, vouchers, saveVoucher, notify } = useAccounting();
@@ -387,7 +392,10 @@ export const AdvanceSettlementModal: React.FC<AdvanceSettlementModalProps> = ({
     };
 
     const ok = await saveVoucher(voucher);
-    if (ok) onClose();
+    if (ok) {
+      onSavedVoucher?.(voucher);
+      onClose();
+    }
   };
 
   return (
@@ -419,6 +427,14 @@ export const AdvanceSettlementModal: React.FC<AdvanceSettlementModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          {urgentTask && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-[12.5px] text-amber-950">
+              <div className="font-bold text-amber-900">
+                🔔 Đang xử lý việc gấp {urgentTask.code} — {urgentTask.sender} ({urgentTask.senderRole}):
+              </div>
+              <p className="mt-0.5 text-gray-800">“{urgentTask.message}”</p>
+            </div>
+          )}
           {/* Row 1: Period Mode Selector */}
           <div>
             <div className="mb-1.5 text-[12px] font-bold uppercase tracking-wide text-gray-600">

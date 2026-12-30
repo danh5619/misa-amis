@@ -23,6 +23,7 @@ import {
   Info,
   ChevronLeft,
   ChevronRight,
+  BellRing,
 } from 'lucide-react';
 import type { ModuleKey, VoucherType } from '../types/accounting';
 import { useAccounting } from '../context/AccountingContext';
@@ -33,6 +34,7 @@ interface LayoutProps {
   activeModule: ModuleKey;
   onSelectModule: (m: ModuleKey) => void;
   onQuickCreateVoucher: (type: VoucherType) => void;
+  onOpenUrgentDrawer: () => void;
   children: React.ReactNode;
 }
 
@@ -57,14 +59,24 @@ export const Layout: React.FC<LayoutProps> = ({
   activeModule,
   onSelectModule,
   onQuickCreateVoucher,
+  onOpenUrgentDrawer,
   children,
 }) => {
-  const { company, exerciseAttempts, toasts, dismissToast, exportJSON, notify } = useAccounting();
+  const {
+    company,
+    exerciseAttempts,
+    urgentTaskStates,
+    toasts,
+    dismissToast,
+    exportJSON,
+    notify,
+  } = useAccounting();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
 
   const completedCount = exerciseAttempts.filter((a) => a.completed).length;
+  const pendingUrgentCount = urgentTaskStates.filter((s) => s.status === 'PENDING').length;
 
   const handleQuickExport = async () => {
     try {
@@ -216,6 +228,29 @@ export const Layout: React.FC<LayoutProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Urgent Tasks Bell Button */}
+            <button
+              onClick={onOpenUrgentDrawer}
+              className={`relative flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12.5px] font-semibold transition ${
+                pendingUrgentCount > 0
+                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                  : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+              }`}
+              title="Hộp thư Việc phát sinh đột xuất (mô phỏng thực tế)"
+            >
+              <BellRing
+                className={`h-4 w-4 ${
+                  pendingUrgentCount > 0 ? 'animate-pulse text-amber-600' : 'text-gray-500'
+                }`}
+              />
+              <span className="hidden sm:inline">Việc gấp</span>
+              {pendingUrgentCount > 0 && (
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1.5 text-[10.5px] font-bold text-white">
+                  {pendingUrgentCount}
+                </span>
+              )}
+            </button>
+
             {/* Quick Create Dropdown */}
             <div className="relative">
               <button

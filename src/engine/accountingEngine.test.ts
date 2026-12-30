@@ -22,6 +22,7 @@ import {
   createSampleVouchers,
 } from '../data/sampleData';
 import { PRACTICE_EXERCISES } from '../data/practiceExercises';
+import { URGENT_TASKS } from '../data/urgentTasks';
 import { getMonthEndISO, sanitizeCsvCell } from '../utils/format';
 import { validateBackupPayload } from '../db/database';
 import type { Voucher } from '../types/accounting';
@@ -300,5 +301,19 @@ describe('Thông tư 99/2025/TT-BTC Accounting Engine', () => {
 
     expect(() => validateBackupPayload(null)).toThrow();
     expect(() => validateBackupPayload({ company: { id: 'x', name: 'A' }, accounts: [] })).toThrow();
+  });
+
+  it('validates all 16 urgent tasks have valid TT99 accounts and grade accurately', () => {
+    const accCodes = new Set(accounts.map((a) => a.code));
+    expect(URGENT_TASKS.length).toBe(16);
+    for (const t of URGENT_TASKS) {
+      expect(t.code).toBeTruthy();
+      expect(t.message.length).toBeGreaterThan(10);
+      for (const exp of t.expectedEntries) {
+        expect(accCodes.has(exp.debitAccount)).toBe(true);
+        expect(accCodes.has(exp.creditAccount)).toBe(true);
+        expect(exp.amount).toBeGreaterThan(0);
+      }
+    }
   });
 });

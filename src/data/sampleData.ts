@@ -26,6 +26,8 @@ export function createSampleCompany(): CompanyInfo {
     costingMethod: 'BQGQ',
     vatMethod: 'KHAU_TRU',
     currency: 'VND',
+    urgentSimEnabled: true,
+    urgentIntervalSec: 90,
   };
 }
 
@@ -1717,6 +1719,7 @@ export async function seedSampleDatabase(): Promise<void> {
       db.fixedAssets,
       db.payrollSheets,
       db.exerciseAttempts,
+      db.urgentTaskStates,
     ],
     async () => {
       await Promise.all([
@@ -1728,6 +1731,7 @@ export async function seedSampleDatabase(): Promise<void> {
         db.vouchers.clear(),
         db.fixedAssets.clear(),
         db.payrollSheets.clear(),
+        db.urgentTaskStates.clear(),
       ]);
 
       await db.company.put(company);
@@ -1756,6 +1760,8 @@ export async function createBlankDatabase(companyName = 'CÔNG TY TNHH THỰC H�
     costingMethod: 'BQGQ',
     vatMethod: 'KHAU_TRU',
     currency: 'VND',
+    urgentSimEnabled: true,
+    urgentIntervalSec: 90,
   };
   const accounts = createTT99Accounts();
 
@@ -1771,6 +1777,7 @@ export async function createBlankDatabase(companyName = 'CÔNG TY TNHH THỰC H�
       db.fixedAssets,
       db.payrollSheets,
       db.exerciseAttempts,
+      db.urgentTaskStates,
     ],
     async () => {
       await Promise.all([
@@ -1783,6 +1790,7 @@ export async function createBlankDatabase(companyName = 'CÔNG TY TNHH THỰC H�
         db.fixedAssets.clear(),
         db.payrollSheets.clear(),
         db.exerciseAttempts.clear(),
+        db.urgentTaskStates.clear(),
       ]);
 
       await db.company.put(company);

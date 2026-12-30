@@ -9,6 +9,7 @@ import type {
   InventoryItem,
   Partner,
   PayrollSheet,
+  UrgentTaskState,
   Voucher,
 } from '../types/accounting';
 import { db, exportFullBackup, importFullBackup } from '../db/database';
@@ -17,7 +18,12 @@ import {
   ensureDatabaseInitialized,
   seedSampleDatabase,
 } from '../data/sampleData';
-import { buildPayrollRow, generateClosingLines } from '../engine/accountingEngine';
+import { URGENT_TASKS } from '../data/urgentTasks';
+import {
+  buildPayrollRow,
+  generateClosingLines,
+  gradePracticeSubmission,
+} from '../engine/accountingEngine';
 import { generateId, getMonthEndISO, getNextVoucherNo } from '../utils/format';
 
 export interface ToastMessage {
@@ -38,10 +44,19 @@ interface AccountingContextValue {
   fixedAssets: FixedAsset[];
   payrollSheets: PayrollSheet[];
   exerciseAttempts: ExerciseAttempt[];
+  urgentTaskStates: UrgentTaskState[];
+  activePopupTaskId: string | null;
   toasts: ToastMessage[];
   notify: (text: string, type?: ToastMessage['type']) => void;
   dismissToast: (id: string) => void;
   reloadAll: () => Promise<void>;
+
+  triggerNextUrgentTask: (forceManual?: boolean) => Promise<UrgentTaskState | null>;
+  dismissUrgentPopup: () => void;
+  dismissUrgentTask: (taskId: string) => Promise<void>;
+  completeUrgentTaskWithVoucher: (taskId: string, voucher: Voucher) => Promise<void>;
+  resetUrgentTasks: () => Promise<void>;
+  setUrgentSimConfig: (enabled: boolean, intervalSec?: number) => Promise<void>;
 
   updateCompany: (company: CompanyInfo) => Promise<void>;
   saveAccount: (account: Account, isCreate?: boolean) => Promise<boolean>;
@@ -89,6 +104,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [fixedAssets, setFixedAssets] = useState<FixedAsset[]>([]);
   const [payrollSheets, setPayrollSheets] = useState<PayrollSheet[]>([]);
   const [exerciseAttempts, setExerciseAttempts] = useState<ExerciseAttempt[]>([]);
+  const [urgentTaskStates, setUrgentTaskStates] = useState<UrgentTaskState[]>([]);
+  const [activePopupTaskId, setActivePopupTaskId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const notify = useCallback((text: string, type: ToastMessage['type'] = 'success') => {
@@ -107,7 +124,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     try {
       setInitError(null);
       await ensureDatabaseInitialized();
-      const [co, accs, pts, bas, invs, vchs, fas, prs, atts] = await Promise.all([
+      const [co, accs, pts, bas, invs, vchs, fas, prs, atts, uts] = await Promise.all([
         db.company.toArray(),
         db.accounts.orderBy('code').toArray(),
         db.partners.orderBy('code').toArray(),
@@ -117,6 +134,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         db.fixedAssets.orderBy('code').toArray(),
         db.payrollSheets.orderBy('month').reverse().toArray(),
         db.exerciseAttempts.toArray(),
+        db.urgentTaskStates.toArray(),
       ]);
 
       setCompany(co[0] ?? null);
@@ -134,6 +152,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setFixedAssets(fas);
       setPayrollSheets(prs);
       setExerciseAttempts(atts);
+      setUrgentTaskStates(
+        uts.sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt))
+      );
     } catch (err) {
       const msg =
         err instanceof Error
@@ -775,6 +796,162 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setExerciseAttempts(await db.exerciseAttempts.toArray());
   };
 
+  const triggerNextUrgentTask = useCallback(
+    async (forceManual = false): Promise<UrgentTaskState | null> => {
+      const existing = await db.urgentTaskStates.toArray();
+      const pendingCount = existing.filter((s) => s.status === 'PENDING').length;
+      if (!forceManual && pendingCount >= 3) {
+        return null;
+      }
+
+      const usedIds = new Set(existing.map((s) => s.taskId));
+      const remaining = URGENT_TASKS.filter((t) => !usedIds.has(t.id));
+      if (remaining.length === 0) {
+        if (forceManual) {
+          notify('Bạn đã nhận hết 16 tình huống việc gấp! Bấm "Làm mới bộ việc gấp" trong Hộp thư để luyện lại.', 'info');
+        }
+        return null;
+      }
+
+      // Pick randomly among remaining tasks for realistic surprise workflow
+      const picked = remaining[Math.floor(Math.random() * remaining.length)];
+      const nextState: UrgentTaskState = {
+        taskId: picked.id,
+        status: 'PENDING',
+        triggeredAt: new Date().toISOString(),
+      };
+
+      await db.urgentTaskStates.put(nextState);
+      const updated = await db.urgentTaskStates.toArray();
+      setUrgentTaskStates(updated.sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt)));
+      setActivePopupTaskId(picked.id);
+      return nextState;
+    },
+    [notify]
+  );
+
+  const dismissUrgentPopup = useCallback(() => {
+    setActivePopupTaskId(null);
+  }, []);
+
+  const dismissUrgentTask = async (taskId: string) => {
+    const existing = await db.urgentTaskStates.get(taskId);
+    if (!existing) return;
+    await db.urgentTaskStates.put({ ...existing, status: 'DISMISSED' });
+    const updated = await db.urgentTaskStates.toArray();
+    setUrgentTaskStates(updated.sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt)));
+    setActivePopupTaskId((prev) => (prev === taskId ? null : prev));
+    notify('Đã bỏ qua thông báo việc gấp.', 'info');
+  };
+
+  const completeUrgentTaskWithVoucher = async (taskId: string, voucher: Voucher) => {
+    const def = URGENT_TASKS.find((t) => t.id === taskId);
+    const existing = await db.urgentTaskStates.get(taskId);
+    if (!def) return;
+
+    let score = 100;
+    let passedCheck = true;
+    let feedback = `Đã hạch toán chuẩn nghiệp vụ và ghi sổ chứng từ ${voucher.voucherNo}!`;
+
+    if (def.expectedEntries.length > 0) {
+      const res = gradePracticeSubmission(
+        {
+          id: def.id,
+          code: def.code,
+          title: def.title,
+          module: def.category,
+          difficulty: 'TRUNG_BINH',
+          scenario: def.message,
+          hint: def.hint,
+          legalBasis: 'Thông tư 99/2025/TT-BTC',
+          explanation: def.hint,
+          expectedEntries: def.expectedEntries,
+          suggestedVoucherType: def.suggestedVoucherType,
+        },
+        voucher.lines.map((l) => ({
+          debitAccount: l.debitAccount,
+          creditAccount: l.creditAccount,
+          amount: l.amount,
+        }))
+      );
+      score = res.score;
+      passedCheck = res.passed;
+      if (!res.passed) {
+        const wrongLines = res.items
+          .filter((it) => !it.matched)
+          .map((it) => it.reason)
+          .join(' ');
+        feedback = `Đạt ${score}/100đ (${voucher.voucherNo}). ${wrongLines} Gợi ý: ${def.hint}`;
+      }
+    }
+
+    const next: UrgentTaskState = {
+      taskId,
+      status: passedCheck ? 'COMPLETED' : 'PENDING',
+      triggeredAt: existing?.triggeredAt ?? new Date().toISOString(),
+      completedAt: passedCheck ? new Date().toISOString() : undefined,
+      voucherId: voucher.id,
+      voucherNo: voucher.voucherNo,
+      score,
+      passedCheck,
+      feedback,
+    };
+
+    await db.urgentTaskStates.put(next);
+    const updated = await db.urgentTaskStates.toArray();
+    setUrgentTaskStates(updated.sort((a, b) => b.triggeredAt.localeCompare(a.triggeredAt)));
+    setActivePopupTaskId((prev) => (prev === taskId ? null : prev));
+
+    if (passedCheck) {
+      notify(`🎉 Chuẩn nghiệp vụ! Đã hoàn thành việc gấp ${def.code} (${voucher.voucherNo}).`, 'success');
+    } else {
+      notify(
+        `⚠️ Đã lưu ${voucher.voucherNo} nhưng định khoản cho ${def.code} mới đạt ${score}/100đ — mở Hộp thư Việc gấp để xem góp ý & sửa lại!`,
+        'info'
+      );
+    }
+  };
+
+  const resetUrgentTasks = async () => {
+    await db.urgentTaskStates.clear();
+    setUrgentTaskStates([]);
+    setActivePopupTaskId(null);
+    notify('Đã làm mới toàn bộ 16 tình huống việc phát sinh gấp.', 'info');
+  };
+
+  const setUrgentSimConfig = async (enabled: boolean, intervalSec?: number) => {
+    if (!company) return;
+    const updatedCompany: CompanyInfo = {
+      ...company,
+      urgentSimEnabled: enabled,
+      urgentIntervalSec: intervalSec ?? company.urgentIntervalSec ?? 90,
+    };
+    await db.company.put(updatedCompany);
+    setCompany(updatedCompany);
+    notify(
+      enabled
+        ? `Đã bật tự động phát sinh việc gấp (mỗi ${updatedCompany.urgentIntervalSec} giây).`
+        : 'Đã tạm tắt tự động phát sinh việc gấp (vẫn có thể bấm phát sinh thủ công).',
+      'info'
+    );
+  };
+
+  // Automatic urgent task simulation timer while user is practicing
+  useEffect(() => {
+    if (loading || !company) return;
+    const enabled = company.urgentSimEnabled ?? true;
+    const intervalSec = company.urgentIntervalSec ?? 90;
+    if (!enabled || intervalSec <= 0) return;
+
+    // First task pops up after 25s if user has no tasks yet; subsequent tasks follow intervalSec
+    const delayMs = urgentTaskStates.length === 0 ? 25_000 : intervalSec * 1000;
+    const timer = window.setTimeout(() => {
+      void triggerNextUrgentTask(false);
+    }, delayMs);
+
+    return () => window.clearTimeout(timer);
+  }, [loading, company, urgentTaskStates.length, triggerNextUrgentTask]);
+
   const resetToSample = async () => {
     try {
       await seedSampleDatabase();
@@ -817,10 +994,18 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         fixedAssets,
         payrollSheets,
         exerciseAttempts,
+        urgentTaskStates,
+        activePopupTaskId,
         toasts,
         notify,
         dismissToast,
         reloadAll,
+        triggerNextUrgentTask,
+        dismissUrgentPopup,
+        dismissUrgentTask,
+        completeUrgentTaskWithVoucher,
+        resetUrgentTasks,
+        setUrgentSimConfig,
         updateCompany,
         saveAccount,
         deleteAccount,

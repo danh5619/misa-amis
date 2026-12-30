@@ -5,6 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
 import { VoucherModal } from './components/VoucherModal';
 import { AdvanceSettlementModal } from './components/AdvanceSettlementModal';
+import { UrgentTaskCenter } from './components/UrgentTaskCenter';
 import { DashboardModule } from './modules/DashboardModule';
 import { CashBankModule } from './modules/CashBankModule';
 import { TradeModule } from './modules/TradeModule';
@@ -17,11 +18,18 @@ import { ReportsModule } from './modules/ReportsModule';
 import { CatalogModule } from './modules/CatalogModule';
 import { PracticeModule } from './modules/PracticeModule';
 import { SettingsModule } from './modules/SettingsModule';
-import type { JournalLine, ModuleKey, Voucher, VoucherType } from './types/accounting';
+import type {
+  JournalLine,
+  ModuleKey,
+  UrgentTaskDefinition,
+  Voucher,
+  VoucherType,
+} from './types/accounting';
 
 const AppWorkspace: React.FC = () => {
-  const { loading, initError, reloadAll } = useAccounting();
+  const { loading, initError, reloadAll, completeUrgentTaskWithVoucher } = useAccounting();
   const [activeModule, setActiveModule] = useState<ModuleKey>('dashboard');
+  const [urgentDrawerOpen, setUrgentDrawerOpen] = useState(false);
 
   const [voucherModalState, setVoucherModalState] = useState<{
     open: boolean;
@@ -29,12 +37,31 @@ const AppWorkspace: React.FC = () => {
     defaultType?: VoucherType;
     prefillDescription?: string;
     prefillLines?: JournalLine[];
+    urgentTask?: UrgentTaskDefinition | null;
   }>({ open: false });
 
   const [advanceModalState, setAdvanceModalState] = useState<{
     open: boolean;
     employeeId?: string;
+    urgentTask?: UrgentTaskDefinition | null;
   }>({ open: false });
+
+  const handleOpenUrgentTask = (task: UrgentTaskDefinition) => {
+    if (task.requiresAdvanceSettlementModal || task.suggestedVoucherType === 'ADVANCE_SETTLEMENT') {
+      setAdvanceModalState({
+        open: true,
+        employeeId: task.partnerId,
+        urgentTask: task,
+      });
+      return;
+    }
+    setVoucherModalState({
+      open: true,
+      voucher: null,
+      defaultType: task.suggestedVoucherType,
+      urgentTask: task,
+    });
+  };
 
   const openCreateVoucher = (type: VoucherType) => {
     if (type === 'ADVANCE_SETTLEMENT') {
@@ -106,6 +133,7 @@ const AppWorkspace: React.FC = () => {
         activeModule={activeModule}
         onSelectModule={setActiveModule}
         onQuickCreateVoucher={openCreateVoucher}
+        onOpenUrgentDrawer={() => setUrgentDrawerOpen(true)}
       >
         {activeModule === 'dashboard' && (
           <DashboardModule
@@ -174,6 +202,12 @@ const AppWorkspace: React.FC = () => {
           defaultType={voucherModalState.defaultType}
           prefillDescription={voucherModalState.prefillDescription}
           prefillLines={voucherModalState.prefillLines}
+          urgentTask={voucherModalState.urgentTask}
+          onSavedVoucher={(saved) => {
+            if (voucherModalState.urgentTask) {
+              void completeUrgentTaskWithVoucher(voucherModalState.urgentTask.id, saved);
+            }
+          }}
           onClose={() => setVoucherModalState({ open: false })}
         />
       )}
@@ -181,9 +215,24 @@ const AppWorkspace: React.FC = () => {
       {advanceModalState.open && (
         <AdvanceSettlementModal
           initialEmployeeId={advanceModalState.employeeId}
+          urgentTask={advanceModalState.urgentTask}
+          onSavedVoucher={(saved) => {
+            if (advanceModalState.urgentTask) {
+              void completeUrgentTaskWithVoucher(advanceModalState.urgentTask.id, saved);
+            }
+          }}
           onClose={() => setAdvanceModalState({ open: false })}
         />
       )}
+
+      <UrgentTaskCenter
+        drawerOpen={urgentDrawerOpen}
+        onCloseDrawer={() => setUrgentDrawerOpen(false)}
+        onHandleTask={handleOpenUrgentTask}
+        onOpenExistingVoucher={(voucher, task) =>
+          setVoucherModalState({ open: true, voucher, urgentTask: task })
+        }
+      />
     </>
   );
 };

@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Plus, Trash2, Calculator, Printer, FileText, Sparkles, Lock, Paperclip } from 'lucide-react';
+import { X, Plus, Trash2, Calculator, Printer, FileText, Sparkles, Lock, Paperclip, BellRing, Lightbulb } from 'lucide-react';
 import type {
   AttachedDocument,
   DocumentKind,
   InvoiceMeta,
   JournalLine,
+  UrgentTaskDefinition,
   Voucher,
   VoucherType,
 } from '../types/accounting';
@@ -26,6 +27,8 @@ interface VoucherModalProps {
   defaultType?: VoucherType;
   prefillLines?: JournalLine[];
   prefillDescription?: string;
+  urgentTask?: UrgentTaskDefinition | null;
+  onSavedVoucher?: (v: Voucher) => void;
   onClose: () => void;
 }
 
@@ -34,10 +37,13 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
   defaultType = 'GENERAL',
   prefillLines,
   prefillDescription,
+  urgentTask,
+  onSavedVoucher,
   onClose,
 }) => {
   const { company, accounts, partners, bankAccounts, inventoryItems, vouchers, saveVoucher, notify } =
     useAccounting();
+  const [showUrgentHint, setShowUrgentHint] = useState(false);
 
   const isEditing = Boolean(initialVoucher);
   const isLocked = Boolean(
@@ -57,12 +63,14 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
   );
   const [date, setDate] = useState<string>(initialVoucher?.date ?? todayISO());
   const [postedDate, setPostedDate] = useState<string>(initialVoucher?.postedDate ?? todayISO());
-  const [partnerId, setPartnerId] = useState<string>(initialVoucher?.partnerId ?? '');
+  const [partnerId, setPartnerId] = useState<string>(
+    initialVoucher?.partnerId ?? urgentTask?.partnerId ?? ''
+  );
   const [bankAccountId, setBankAccountId] = useState<string>(
     initialVoucher?.bankAccountId ?? bankAccounts[0]?.id ?? ''
   );
   const [description, setDescription] = useState<string>(
-    initialVoucher?.description ?? prefillDescription ?? ''
+    initialVoucher?.description ?? prefillDescription ?? (urgentTask ? `[${urgentTask.code}] ${urgentTask.title}` : '')
   );
   const [status, setStatus] = useState<'POSTED' | 'DRAFT'>(initialVoucher?.status ?? 'POSTED');
 
@@ -523,6 +531,7 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
 
     const ok = await saveVoucher(voucher);
     if (ok) {
+      onSavedVoucher?.(voucher);
       onClose();
     }
   };
@@ -644,6 +653,31 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({
             <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50 px-5 py-2.5 text-[12.5px] font-semibold text-rose-800">
               <Lock className="h-4 w-4 shrink-0" />
               Chứng từ thuộc kỳ đã khóa sổ đến hết ngày {company?.lockedUntil}. Mở khóa tại phân hệ Tổng hợp nếu cần chỉnh sửa.
+            </div>
+          )}
+
+          {urgentTask && (
+            <div className="border-b border-amber-200 bg-amber-50/90 px-5 py-3 text-[12.5px] text-amber-950">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                  <BellRing className="h-4 w-4 text-amber-600" />
+                  Đang xử lý việc phát sinh gấp {urgentTask.code} — từ {urgentTask.sender} ({urgentTask.senderRole}):
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowUrgentHint((s) => !s)}
+                  className="inline-flex items-center gap-1 rounded border border-amber-300 bg-white px-2.5 py-0.5 text-[11.5px] font-semibold text-amber-800 hover:bg-amber-100"
+                >
+                  <Lightbulb className="h-3.5 w-3.5" />
+                  {showUrgentHint ? 'Ẩn gợi ý' : 'Xem gợi ý định khoản'}
+                </button>
+              </div>
+              <p className="mt-1 text-[12.5px] text-gray-800">“{urgentTask.message}”</p>
+              {showUrgentHint && (
+                <div className="mt-1.5 rounded bg-white/90 px-2.5 py-1.5 text-[12px] text-amber-900">
+                  <strong>💡 Gợi ý:</strong> {urgentTask.hint}
+                </div>
+              )}
             </div>
           )}
 
